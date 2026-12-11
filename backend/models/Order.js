@@ -220,11 +220,50 @@ const orderSchema = new mongoose.Schema(
   }
 );
 
+const CANCELLED_STATUSES = ["Cancel", "Cancelled", "Failed", "Payment Failed"];
+
+orderSchema.statics.isInvoiceAllowed = function (order) {
+  if (!order) return false;
+  if (CANCELLED_STATUSES.includes(order.status)) return false;
+  if (
+    order.paymentMethod === "PhonePe" &&
+    order.status === "Pending" &&
+    order.paymentDetails?.paymentStatus !== "COMPLETED"
+  ) {
+    return false;
+  }
+  return true;
+};
+
+orderSchema.statics.assignInvoiceIfMissing = async function (orderDoc) {
+  if (!orderDoc || !orderDoc._id) return orderDoc;
+  if (orderDoc.invoice != null && Number(orderDoc.invoice) > 0) {
+    return orderDoc;
+  }
+
+  // Re-check database to guard against concurrent assignment
+  const fresh = await this.findById(orderDoc._id).select("invoice");
+  if (fresh && fresh.invoice != null && Number(fresh.invoice) > 0) {
+    orderDoc.invoice = fresh.invoice;
+    return orderDoc;
+  }
+
+  await new Promise((resolve, reject) => {
+    orderDoc.setNext("invoice", (err, updated) => {
+      if (err) return reject(err);
+      return resolve(updated);
+    });
+  });
+
+  return orderDoc;
+};
+
 const Order = mongoose.model(
   "Order",
   orderSchema.plugin(AutoIncrement, {
     inc_field: "invoice",
     start_seq: 10000,
+    disable_hooks: true,
   })
 );
 module.exports = Order;

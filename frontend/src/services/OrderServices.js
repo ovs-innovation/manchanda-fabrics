@@ -37,6 +37,10 @@ const OrderServices = {
     return requests.post("/order/create-phonepe-payment", body);
   },
 
+  getPhonePeStatus: async (transactionId) => {
+    return requests.get(`/order/phonepe-status/${transactionId}`);
+  },
+
   linkEmailToOrder: async (id, body) => {
     return requests.post(`/order/${id}/link-email`, body);
   },

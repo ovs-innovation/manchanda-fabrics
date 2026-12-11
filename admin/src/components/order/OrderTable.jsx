@@ -18,6 +18,7 @@ import CheckBox from "@/components/form/others/CheckBox";
 import OrderServices from "@/services/OrderServices";
 import { notifyError, notifySuccess } from "@/utils/toast";
 import { getOptimizedThumbnailUrl } from "@/utils/cloudinaryUrl";
+import { isOrderInvoiceAllowed } from "@/utils/orderInvoiceHelper";
 
 // Helper to reliably extract the exact product/variant image from a cart item
 const getItemImage = (item) => {
@@ -58,6 +59,15 @@ const ShippingIdCell = ({ order, onOpenModal }) => {
     order?.shiprocket?.awb_code ||
     "";
   const hasData = Boolean(courier || trackingId);
+  const canShip = isOrderInvoiceAllowed(order);
+
+  if (!canShip && !hasData) {
+    return (
+      <span className="text-xs text-gray-400 italic whitespace-nowrap">
+        No Shipment
+      </span>
+    );
+  }
 
   return (
     <div className="flex items-center min-w-[130px]">
@@ -353,9 +363,13 @@ const OrderTable = ({
 
             {columns.invoice && (
               <TableCell className="align-top py-4 px-3 whitespace-nowrap min-w-[90px]">
-                <span className="font-semibold uppercase text-xs font-mono text-gray-800 dark:text-gray-200">
-                  {order?.invoice}
-                </span>
+                {isOrderInvoiceAllowed(order) && order?.invoice ? (
+                  <span className="font-semibold uppercase text-xs font-mono text-gray-800 dark:text-gray-200">
+                    {order.invoice}
+                  </span>
+                ) : (
+                  <span className="text-xs text-gray-400 italic">No Invoice</span>
+                )}
               </TableCell>
             )}
 

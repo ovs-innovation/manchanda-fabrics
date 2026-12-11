@@ -7,9 +7,11 @@ import {
   IoChevronForward,
   IoLockClosedOutline,
   IoShieldCheckmarkOutline,
-  IoHelpCircleOutline
+  IoHelpCircleOutline,
+  IoCloseCircleOutline,
+  IoAlertCircleOutline
 } from "react-icons/io5";
-import { FiLoader, FiShoppingBag, FiUser, FiUsers } from "react-icons/fi";
+import { FiLoader, FiShoppingBag, FiUser, FiUsers, FiRefreshCw } from "react-icons/fi";
 import { useQuery } from "@tanstack/react-query";
 
 import { getUserSession } from "@lib/auth";
@@ -22,6 +24,7 @@ import useCheckoutSubmit from "@hooks/useCheckoutSubmit";
 import { formatPrice } from "@hooks/useUtilsFunction";
 import SettingServices from "@services/SettingServices";
 import CustomerServices from "@services/CustomerServices";
+import OrderServices from "@services/OrderServices";
 import CheckoutEmailOtpModal from "@components/checkout/CheckoutEmailOtpModal";
 import { notifySuccess, notifyError } from "@utils/toast";
 import { INDIAN_STATES, isDelhiLocation, cleanIndianMobile } from "@utils/shippingRules";
@@ -49,6 +52,14 @@ const Checkout = () => {
   const [isOtpModalOpen, setIsOtpModalOpen] = useState(false);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [pendingFormData, setPendingFormData] = useState(null);
+  const [paymentModal, setPaymentModal] = useState({
+    open: false,
+    type: "cancelled",
+    orderId: "",
+    txId: "",
+    checking: false,
+    statusNote: "",
+  });
   const lastVerifiedEmailRef = useRef("");
   const hasInitializedDefaultsRef = useRef(false);
   const lastFetchedPinRef = useRef("");
@@ -257,15 +268,92 @@ const Checkout = () => {
     setValue("paymentMethod", "PhonePe");
   }, [setValue]);
 
-  // Handle URL errors (e.g. returning from failed or cancelled PhonePe payment)
+  // Handle URL errors / cancellation return from PhonePe gateway
   useEffect(() => {
     if (!router.isReady) return;
-    if (router.query.error === "payment_failed") {
-      notifyError(t("Payment was not completed. Your items and details are saved — please try again."));
-    } else if (router.query.error === "server_error" || router.query.error === "invalid_transaction") {
-      notifyError(t("Payment processing error. Please try again."));
+    const { error: qErr, payment_status: pStatus, orderId: qOrderId, txId: qTxId } = router.query || {};
+
+    if (pStatus === "cancelled" || qErr === "payment_failed" || qErr === "server_error" || qErr === "invalid_transaction") {
+      setIsCheckoutSubmit(false);
+      setPaymentModal({
+        open: true,
+        type: "cancelled",
+        orderId: String(qOrderId || ""),
+        txId: String(qTxId || ""),
+        checking: false,
+        statusNote: "",
+      });
+    } else if (pStatus === "pending") {
+      setIsCheckoutSubmit(false);
+      const pendingTxId =
+        String(qTxId || "") ||
+        (typeof window !== "undefined" ? sessionStorage.getItem("checkout_pending_tx_id") || "" : "");
+      const pendingOrderId =
+        String(qOrderId || "") ||
+        (typeof window !== "undefined" ? sessionStorage.getItem("checkout_pending_order_id") || "" : "");
+
+      setPaymentModal({
+        open: true,
+        type: "pending",
+        orderId: pendingOrderId,
+        txId: pendingTxId,
+        checking: false,
+        statusNote: "",
+      });
     }
-  }, [router.isReady, router.query.error]);
+  }, [router.isReady, router.query.error, router.query.payment_status, router.query.orderId, router.query.txId, setIsCheckoutSubmit]);
+
+  const handleClosePaymentModal = () => {
+    setPaymentModal((prev) => ({ ...prev, open: false }));
+    if (router.pathname === "/checkout" && Object.keys(router.query || {}).length > 0) {
+      router.replace("/checkout", undefined, { shallow: true });
+    }
+  };
+
+  const handleRecheckPendingPayment = async () => {
+    const activeTx = paymentModal.txId;
+    if (!activeTx) {
+      setPaymentModal((prev) => ({
+        ...prev,
+        type: "cancelled",
+        statusNote: "No transaction ID found. Your payment was not completed.",
+      }));
+      return;
+    }
+
+    try {
+      setPaymentModal((prev) => ({ ...prev, checking: true, statusNote: "" }));
+      const res = await OrderServices.getPhonePeStatus(activeTx);
+      const outcome = String(res?.reconciledOutcome || res?.state || res?.data?.state || "").toUpperCase();
+      if (outcome === "COMPLETED" || outcome === "PAYMENT_SUCCESS" || res?.success === true) {
+        const destOrderId = res?.orderId || paymentModal.orderId;
+        notifySuccess(t("Payment confirmed! Redirecting to your order..."));
+        if (destOrderId) {
+          router.push(`/order/${destOrderId}`);
+          return;
+        }
+      } else if (outcome === "FAILED" || outcome === "PAYMENT_ERROR" || outcome === "PAYMENT_DECLINED") {
+        setPaymentModal((prev) => ({
+          ...prev,
+          checking: false,
+          type: "cancelled",
+          statusNote: t("PhonePe confirmed that this payment was cancelled or failed. No amount was charged for an order."),
+        }));
+        return;
+      }
+      setPaymentModal((prev) => ({
+        ...prev,
+        checking: false,
+        statusNote: t("Payment is still not completed on PhonePe. You can safely try paying again below."),
+      }));
+    } catch (err) {
+      setPaymentModal((prev) => ({
+        ...prev,
+        checking: false,
+        statusNote: err?.response?.data?.message || t("Could not verify payment status. If not paid, you can try again safely."),
+      }));
+    }
+  };
 
   // Handle pageshow event to reset submitting state when returning via Back button
   useEffect(() => {
@@ -1393,6 +1481,100 @@ const Checkout = () => {
         }}
         dispatch={dispatch}
       />
+
+      {/* Payment Cancelled / Not Completed Popup Modal */}
+      {paymentModal.open && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="payment-status-modal-title"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-6 sm:p-7 text-center">
+              <div
+                className={`w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center ${
+                  paymentModal.type === "pending"
+                    ? "bg-amber-50 text-amber-600 border border-amber-200"
+                    : "bg-rose-50 text-rose-600 border border-rose-200"
+                }`}
+              >
+                {paymentModal.type === "pending" ? (
+                  <IoAlertCircleOutline size={36} />
+                ) : (
+                  <IoCloseCircleOutline size={36} />
+                )}
+              </div>
+
+              <span
+                className={`inline-block px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider mb-3 ${
+                  paymentModal.type === "pending"
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-rose-100 text-rose-800"
+                }`}
+              >
+                {paymentModal.type === "pending"
+                  ? t("Payment Not Completed")
+                  : t("Payment Cancelled")}
+              </span>
+
+              <h3
+                id="payment-status-modal-title"
+                className="text-xl font-bold text-gray-900 mb-2"
+              >
+                {paymentModal.type === "pending"
+                  ? t("Your Payment Was Not Completed")
+                  : t("Your Payment Was Cancelled")}
+              </h3>
+
+              <p className="text-sm text-gray-600 leading-relaxed mb-4">
+                {paymentModal.type === "pending"
+                  ? t("We did not receive payment confirmation from PhonePe. No order was placed and no invoice was generated. Your cart items and delivery details are still saved below.")
+                  : t("Your payment was cancelled before completion. No order was confirmed and no invoice was generated. Your cart items and details are saved below so you can try again.")}
+              </p>
+
+              {paymentModal.statusNote && (
+                <div className="mb-4 p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-700">
+                  {paymentModal.statusNote}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2.5 mt-2">
+                {paymentModal.type === "pending" && paymentModal.txId && (
+                  <button
+                    type="button"
+                    disabled={paymentModal.checking}
+                    onClick={handleRecheckPendingPayment}
+                    className="w-full h-11 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  >
+                    <FiRefreshCw className={paymentModal.checking ? "animate-spin" : ""} />
+                    <span>
+                      {paymentModal.checking
+                        ? t("Checking Status...")
+                        : t("Already Paid? Check Payment Status")}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleClosePaymentModal}
+                  className="w-full h-12 rounded-xl bg-[#6D3D2E] hover:bg-[#4A291E] text-white text-sm font-bold shadow-sm transition-colors"
+                >
+                  {t("Try Payment Again")}
+                </button>
+
+                <Link
+                  href="/"
+                  className="w-full h-11 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-sm font-semibold flex items-center justify-center transition-colors"
+                >
+                  {t("Back to Home")}
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </Layout>
   );
 };

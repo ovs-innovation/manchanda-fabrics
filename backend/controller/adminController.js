@@ -91,7 +91,8 @@ const loginAdmin = async (req, res) => {
 };
 
 const forgetPassword = async (req, res) => {
-  const isAdded = await Admin.findOne({ email: req.body.verifyEmail });
+  const emailNormalized = String(req.body.verifyEmail || "").trim().toLowerCase();
+  const isAdded = await Admin.findOne({ email: emailNormalized });
   if (!isAdded) {
     return res.status(404).send({
       message: "Admin/Staff Not found with this email!",
@@ -99,22 +100,27 @@ const forgetPassword = async (req, res) => {
   } else {
     const token = tokenForVerify(isAdded);
     const globalSetting = await Setting.findOne({ name: "globalSetting" });
+    const adminBaseUrl = (
+      process.env.ADMIN_URL ||
+      "https://admin.manchandafabric.in"
+    )
+      .split(",")[0]
+      .trim()
+      .replace(/\/+$/, "");
 
     const option = {
       name: isAdded.name,
-      email: req.body.verifyEmail,
+      email: emailNormalized,
       contact_email: globalSetting?.setting?.email || "manchandafabrics@gmail.com",
       token: token,
-      shop_name: globalSetting?.setting?.shop_name || "manchanda",
+      shop_name: globalSetting?.setting?.shop_name || "Manchanda Fabrics",
+      resetUrl: `${adminBaseUrl}/reset-password/${token}`,
     };
 
-    const { html, text } = simpleResetPasswordEmail({
-      ...option,
-      email: req.body.verifyEmail,
-    });
+    const { html, text } = simpleResetPasswordEmail(option);
     const body = {
-      to: `${req.body.verifyEmail}`,
-      subject: "manchanda admin password reset",
+      to: `${emailNormalized}`,
+      subject: `${option.shop_name} Admin Password Reset`,
       html,
       text,
       emailType: "admin-password-reset",
@@ -131,23 +137,92 @@ const forgetPassword = async (req, res) => {
 };
 
 const resetPassword = async (req, res) => {
-  const token = req.body.token;
-  const { email } = jwt.decode(token);
-  const staff = await Admin.findOne({ email: email });
+  try {
+    const { token, newPassword } = req.body;
+    if (!token) {
+      return res.status(400).send({
+        message: "Reset token is missing!",
+      });
+    }
+    if (!newPassword || String(newPassword).length < 8) {
+      return res.status(400).send({
+        message: "Password must be at least 8 characters long!",
+      });
+    }
 
-  if (token) {
-    jwt.verify(token, process.env.JWT_SECRET_FOR_VERIFY || "fallback_jwt_verify_secret", (err, decoded) => {
-      if (err) {
-        return res.status(500).send({
-          message: "Token expired, please try again!",
-        });
-      } else {
-        staff.password = bcrypt.hashSync(req.body.newPassword);
-        staff.save();
-        res.send({
-          message: "Your password change successful, you can login now!",
-        });
-      }
+    let decoded;
+    try {
+      decoded = jwt.verify(
+        token,
+        process.env.JWT_SECRET_FOR_VERIFY || "fallback_jwt_verify_secret"
+      );
+    } catch (verifyErr) {
+      return res.status(400).send({
+        message: "Reset link expired or invalid, please request a new one!",
+      });
+    }
+
+    const staff = await Admin.findOne({ email: decoded.email });
+    if (!staff) {
+      return res.status(404).send({
+        message: "Admin account not found!",
+      });
+    }
+
+    staff.password = bcrypt.hashSync(String(newPassword));
+    await staff.save();
+    return res.send({
+      message: "Your password has been reset successfully! You can login now.",
+    });
+  } catch (err) {
+    return res.status(500).send({
+      message: err.message || "Failed to reset password!",
+    });
+  }
+};
+
+const changePassword = async (req, res) => {
+  try {
+    const { currentPassword, newPassword, confirmPassword } = req.body;
+    if (!currentPassword || !newPassword) {
+      return res.status(400).send({
+        message: "Current password and new password are required.",
+      });
+    }
+    if (String(newPassword).length < 8) {
+      return res.status(400).send({
+        message: "New password must be at least 8 characters long.",
+      });
+    }
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      return res.status(400).send({
+        message: "New password and confirm password do not match.",
+      });
+    }
+
+    const admin = await Admin.findById(req.user?._id);
+    if (!admin) {
+      return res.status(404).send({
+        message: "Admin account not found.",
+      });
+    }
+
+    const isMatch = bcrypt.compareSync(String(currentPassword), admin.password);
+    if (!isMatch) {
+      return res.status(400).send({
+        message: "Current password is incorrect.",
+      });
+    }
+
+    admin.password = bcrypt.hashSync(String(newPassword));
+    await admin.save();
+
+    return res.send({
+      message: "Password updated successfully!",
+    });
+  } catch (err) {
+    return res.status(500).send({
+      message: err.message || "Failed to update password.",
     });
   }
 };
@@ -348,6 +423,7 @@ module.exports = {
   loginAdmin,
   forgetPassword,
   resetPassword,
+  changePassword,
   addStaff,
   getAllStaff,
   getStaffById,

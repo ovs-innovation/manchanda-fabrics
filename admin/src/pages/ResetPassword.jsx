@@ -1,9 +1,10 @@
 import { Button, Input } from "@windmill/react-ui";
 import React, { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useHistory } from "react-router-dom";
 import { useParams } from "react-router";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { FiEye, FiEyeOff } from "react-icons/fi";
 
 //internal import
 import Error from "@/components/form/others/Error";
@@ -15,8 +16,11 @@ import { ADMIN_BRAND_LOGO } from "@/utils/cloudinaryUrl";
 const ResetPassword = () => {
   const { t } = useTranslation();
   const { token } = useParams();
+  const history = useHistory();
   const password = useRef("");
   const [loading, setLoading] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const {
     register,
     handleSubmit,
@@ -32,7 +36,10 @@ const ResetPassword = () => {
     AdminServices.resetPassword({ newPassword, token })
       .then((res) => {
         setLoading(false);
-        notifySuccess(res.message);
+        notifySuccess(res.message || "Password reset successful!");
+        setTimeout(() => {
+          history.replace("/login");
+        }, 1500);
       })
       .catch((err) => {
         setLoading(false);
@@ -60,35 +67,58 @@ const ResetPassword = () => {
 
               <form onSubmit={handleSubmit(submitHandler)}>
                 <LabelArea label="Password" />
-                <Input
-                  label="Password"
-                  name="newPassword"
-                  type="password"
-                  autocomplete="current-password"
-                  placeholder="Password"
-                  {...register("newPassword", {
-                    required: "You must specify a password",
-                    minLength: {
-                      value: 10,
-                      message: "Password must have at least 10 characters",
-                    },
-                  })}
-                />
+                <div className="relative">
+                  <Input
+                    label="Password"
+                    name="newPassword"
+                    type={showNewPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Minimum 8 characters"
+                    className="mr-2 h-12 p-2 pr-10"
+                    {...register("newPassword", {
+                      required: "You must specify a password",
+                      minLength: {
+                        value: 8,
+                        message: "Password must have at least 8 characters",
+                      },
+                    })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 dark:text-gray-400"
+                    aria-label={showNewPassword ? "Hide password" : "Show password"}
+                  >
+                    {showNewPassword ? <FiEyeOff className="h-5 w-5" /> : <FiEye className="h-5 w-5" />}
+                  </button>
+                </div>
                 <Error errorName={errors.newPassword} />
                 <div className="mt-6"></div>
                 <LabelArea label="Confirm Password" />
-                <Input
-                  label="Confirm Password"
-                  name="confirm_password"
-                  type="password"
-                  autocomplete="current-password"
-                  placeholder={t("ConfirmPassword")}
-                  {...register("confirm_password", {
-                    validate: (value) =>
-                      value === password.current ||
-                      "The passwords do not match",
-                  })}
-                />
+                <div className="relative">
+                  <Input
+                    label="Confirm Password"
+                    name="confirm_password"
+                    type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder={t("ConfirmPassword")}
+                    className="mr-2 h-12 p-2 pr-10"
+                    {...register("confirm_password", {
+                      required: "Please confirm your password",
+                      validate: (value) =>
+                        value === password.current ||
+                        "The passwords do not match",
+                    })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 dark:text-gray-400"
+                    aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                  >
+                    {showConfirmPassword ? <FiEyeOff className="h-5 w-5" /> : <FiEye className="h-5 w-5" />}
+                  </button>
+                </div>
                 <Error errorName={errors.confirm_password} />
 
                 <Button
@@ -97,7 +127,7 @@ const ResetPassword = () => {
                   block
                   className="mt-4 h-12"
                 >
-                  {t("Reset")}
+                  {loading ? "Resetting..." : t("Reset")}
                 </Button>
               </form>
               <p className="mt-4 text-center">

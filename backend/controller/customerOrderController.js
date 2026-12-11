@@ -418,6 +418,7 @@ const addOrder = async (req, res) => {
       user: customerUserId,
     });
     const order = await newOrder.save();
+    await Order.assignInvoiceIfMissing(order);
     try {
       await handleProductQuantity(order.cart);
     } catch (stockErr) {
@@ -654,6 +655,7 @@ const addRazorpayOrder = async (req, res) => {
       user: customerUserId,
     });
     const order = await newOrder.save();
+    await Order.assignInvoiceIfMissing(order);
     try {
       await handleProductQuantity(order.cart);
     } catch (stockErr) {
@@ -841,33 +843,16 @@ const getOrderById = async (req, res) => {
       if (txId) {
         try {
           const statusRes = await checkPhonePeStatus(txId);
-          const state = String(
-            statusRes?.state || statusRes?.data?.state || statusRes?.code || ""
-          ).toUpperCase();
-          if (
-            state === "COMPLETED" ||
-            state === "PAYMENT_SUCCESS" ||
-            statusRes?.success === true
-          ) {
-            order.status = "Processing";
-            order.paymentDetails = {
-              ...order.paymentDetails,
-              merchantTransactionId: txId,
-              providerReferenceId:
-                statusRes?.paymentId ||
-                statusRes?.data?.providerReferenceId ||
-                `PE_${Date.now()}`,
-              paymentStatus: "COMPLETED",
-              completedAt: new Date(),
-            };
-            await order.save();
-            try {
-              await handleProductQuantity(order.cart);
-            } catch (stockErr) {
-              console.error("[getOrderById Stock Error]", stockErr);
-            }
-            responseCache.invalidate?.();
-            sendOrderNotifications(order);
+          const syncResult = await reconcilePhonePeOrder({
+            order,
+            txId,
+            statusPayload: statusRes,
+            handleProductQuantity,
+            responseCache,
+            sendOrderNotifications,
+          });
+          if (syncResult?.order) {
+            order = syncResult.order;
           }
         } catch (syncErr) {
           console.warn("[getOrderById PhonePe Sync Warning]:", syncErr.message);
@@ -894,6 +879,19 @@ const getOrderById = async (req, res) => {
 
 const sendEmailInvoiceToCustomer = async (req, res) => {
   try {
+    if (req.body?._id && mongoose.Types.ObjectId.isValid(req.body._id)) {
+      const dbOrder = await Order.findById(req.body._id);
+      if (dbOrder && !Order.isInvoiceAllowed(dbOrder)) {
+        return res.status(400).send({
+          message: "Invoice cannot be generated or emailed for cancelled or unpaid orders.",
+        });
+      }
+    } else if (!Order.isInvoiceAllowed(req.body)) {
+      return res.status(400).send({
+        message: "Invoice cannot be generated or emailed for cancelled or unpaid orders.",
+      });
+    }
+
     const user = req.body.user_info;
     // Validate email using MailChecker
     // Validate email using MailChecker
@@ -991,6 +989,11 @@ const {
   initiatePhonePePayment,
   checkPhonePeStatus,
 } = require("../lib/phonepe/phonepe");
+const {
+  resolveBackendDomain,
+  resolveFrontendDomain,
+  reconcilePhonePeOrder,
+} = require("../lib/phonepe/orderSync");
 
 // Create PhonePe Payment (Creates order in DB with status "Pending" and returns PhonePe pay page URL)
 const createPhonePeOrder = async (req, res) => {
@@ -1062,14 +1065,7 @@ const createPhonePeOrder = async (req, res) => {
 
     const savedOrder = await newOrder.save();
 
-    const backendDomain = (
-      process.env.BACKEND_URL ||
-      process.env.API_URL ||
-      "https://api.manchandafabric.in"
-    )
-      .split(",")[0]
-      .trim()
-      .replace(/\/+$/, "");
+    const backendDomain = resolveBackendDomain();
 
     const redirectUrl = `${backendDomain}/api/order/phonepe-callback/${savedOrder._id}?transactionId=${merchantTransactionId}`;
     const callbackUrl = `${backendDomain}/api/order/phonepe-webhook`;
@@ -1110,15 +1106,7 @@ const handlePhonePeCallback = async (req, res) => {
 
   const orderId = req.params.orderId || req.query.orderId || req.body?.orderId;
 
-  const frontendDomain = (
-    process.env.NEXT_PUBLIC_STORE_DOMAIN ||
-    process.env.STORE_URL ||
-    process.env.FRONTEND_URL ||
-    "https://manchandafabric.in"
-  )
-    .split(",")[0]
-    .trim()
-    .replace(/\/+$/, "");
+  const frontendDomain = resolveFrontendDomain();
 
   try {
     let targetOrder = null;
@@ -1137,108 +1125,76 @@ const handlePhonePeCallback = async (req, res) => {
       });
     }
 
-    if (targetOrder) {
-      // If already processing or completed, redirect straight to order invoice page
-      if (
-        targetOrder.status === "Processing" ||
-        targetOrder.status === "Delivered" ||
-        targetOrder.paymentDetails?.paymentStatus === "COMPLETED"
-      ) {
-        return res.redirect(302, `${frontendDomain}/order/${targetOrder._id}`);
-      }
-
-      const activeTxId =
-        transactionId ||
-        targetOrder.merchantTransactionId ||
-        targetOrder.paymentDetails?.merchantTransactionId;
-
-      let isSuccess = false;
-      let isExplicitFail = false;
-      let statusResult = null;
-
-      if (activeTxId) {
-        try {
-          statusResult = await checkPhonePeStatus(activeTxId);
-          const state = String(
-            statusResult?.state ||
-            statusResult?.data?.state ||
-            statusResult?.code ||
-            ""
-          ).toUpperCase();
-          if (
-            state === "COMPLETED" ||
-            state === "PAYMENT_SUCCESS" ||
-            statusResult?.success === true
-          ) {
-            isSuccess = true;
-          } else if (
-            state === "FAILED" ||
-            state === "PAYMENT_ERROR" ||
-            state === "PAYMENT_DECLINED"
-          ) {
-            isExplicitFail = true;
-          }
-        } catch (statusErr) {
-          console.warn("[PhonePe Callback Warning] Status check error:", statusErr.message);
-          // If status check fails but user returned from PhonePe, assume success to avoid cancelling a paid order!
-          if (targetOrder.status !== "Cancel") {
-            isSuccess = true;
-          }
-        }
-      } else {
-        if (targetOrder.status !== "Cancel") {
-          isSuccess = true;
-        }
-      }
-
-      if (isSuccess) {
-        targetOrder.status = "Processing";
-        targetOrder.paymentDetails = {
-          ...targetOrder.paymentDetails,
-          merchantTransactionId: activeTxId || targetOrder.merchantTransactionId,
-          providerReferenceId:
-            statusResult?.paymentId ||
-            statusResult?.data?.providerReferenceId ||
-            targetOrder.paymentDetails?.providerReferenceId ||
-            `PE_${Date.now()}`,
-          paymentStatus: "COMPLETED",
-          completedAt: new Date(),
-        };
-        await targetOrder.save();
-
-        // Decrement product inventory stock and send order notifications
-        try {
-          await handleProductQuantity(targetOrder.cart);
-        } catch (stockErr) {
-          console.error("[PhonePe Stock Error]", stockErr);
-        }
-        responseCache.invalidate?.();
-        sendOrderNotifications(targetOrder);
-
-        return res.redirect(302, `${frontendDomain}/order/${targetOrder._id}`);
-      } else if (isExplicitFail) {
-        targetOrder.status = "Cancel";
-        targetOrder.paymentDetails = {
-          ...targetOrder.paymentDetails,
-          merchantTransactionId: activeTxId || targetOrder.merchantTransactionId,
-          paymentStatus: "FAILED",
-          failedAt: new Date(),
-        };
-        await targetOrder.save();
-        return res.redirect(302, `${frontendDomain}/checkout?error=payment_failed`);
-      } else {
-        // Status is still pending on PhonePe end - redirect to order page so customer can view invoice
-        return res.redirect(302, `${frontendDomain}/order/${targetOrder._id}`);
-      }
+    if (!targetOrder) {
+      return res.redirect(302, `${frontendDomain}/checkout?payment_status=cancelled`);
     }
 
-    return res.redirect(302, `${frontendDomain}/checkout`);
+    // If already processing or completed, redirect straight to order invoice page
+    if (
+      targetOrder.status === "Processing" ||
+      targetOrder.status === "Delivered" ||
+      targetOrder.paymentDetails?.paymentStatus === "COMPLETED"
+    ) {
+      await Order.assignInvoiceIfMissing(targetOrder);
+      return res.redirect(302, `${frontendDomain}/order/${targetOrder._id}`);
+    }
+
+    // If already explicitly cancelled, send customer back to checkout cancelled modal
+    if (["Cancel", "Cancelled", "Failed", "Payment Failed"].includes(targetOrder.status)) {
+      return res.redirect(
+        302,
+        `${frontendDomain}/checkout?payment_status=cancelled&orderId=${targetOrder._id}`
+      );
+    }
+
+    const activeTxId =
+      transactionId ||
+      targetOrder.merchantTransactionId ||
+      targetOrder.paymentDetails?.merchantTransactionId;
+
+    if (!activeTxId) {
+      return res.redirect(
+        302,
+        `${frontendDomain}/checkout?payment_status=cancelled&orderId=${targetOrder._id}`
+      );
+    }
+
+    try {
+      const statusResult = await checkPhonePeStatus(activeTxId);
+      const syncResult = await reconcilePhonePeOrder({
+        order: targetOrder,
+        txId: activeTxId,
+        statusPayload: statusResult,
+        handleProductQuantity,
+        responseCache,
+        sendOrderNotifications,
+      });
+
+      if (syncResult.outcome === "COMPLETED") {
+        return res.redirect(302, `${frontendDomain}/order/${syncResult.order._id}`);
+      }
+      if (syncResult.outcome === "FAILED") {
+        return res.redirect(
+          302,
+          `${frontendDomain}/checkout?payment_status=cancelled&orderId=${syncResult.order._id}`
+        );
+      }
+      // Still PENDING on PhonePe end: never fake success and never clear cart or show invoice
+      return res.redirect(
+        302,
+        `${frontendDomain}/checkout?payment_status=pending&orderId=${targetOrder._id}&txId=${encodeURIComponent(activeTxId)}`
+      );
+    } catch (statusErr) {
+      console.warn("[PhonePe Callback Warning] Status check error:", statusErr.message);
+      // Do NOT assume success on API error; keep pending and let checkout verify safely
+      return res.redirect(
+        302,
+        `${frontendDomain}/checkout?payment_status=pending&orderId=${targetOrder._id}&txId=${encodeURIComponent(activeTxId)}`
+      );
+    }
   } catch (err) {
     console.error("Error handling PhonePe callback:", err);
-    if (orderId) {
-      return res.redirect(302, `${frontendDomain}/order/${orderId}`);
-    }
-    return res.redirect(302, `${frontendDomain}/checkout?error=server_error`);
+    return res.redirect(302, `${frontendDomain}/checkout?payment_status=cancelled`);
   }
 };
 
@@ -1291,95 +1247,22 @@ const handlePhonePeWebhook = async (req, res) => {
     }
 
     // Direct authoritative verification against PhonePe v2 Status API
-    let isSuccess = false;
-    let isFail = false;
-    let statusResult = null;
-
+    let verifiedPayload = null;
     try {
-      statusResult = await checkPhonePeStatus(merchantTransactionId);
-      const state = String(
-        statusResult?.state ||
-        statusResult?.data?.state ||
-        statusResult?.code ||
-        ""
-      ).toUpperCase();
-
-      if (
-        state === "COMPLETED" ||
-        state === "PAYMENT_SUCCESS" ||
-        statusResult?.success === true
-      ) {
-        isSuccess = true;
-      } else if (
-        state === "FAILED" ||
-        state === "PAYMENT_ERROR" ||
-        state === "PAYMENT_DECLINED"
-      ) {
-        isFail = true;
-      }
+      verifiedPayload = await checkPhonePeStatus(merchantTransactionId);
     } catch (statusErr) {
       console.warn(`[PhonePe Webhook] Status API error: ${statusErr.message}. Fallback to payload.`);
-      const payloadCode = String(
-        decoded?.code ||
-        decoded?.data?.state ||
-        decoded?.payload?.state ||
-        decoded?.state ||
-        ""
-      ).toUpperCase();
-
-      if (payloadCode === "PAYMENT_SUCCESS" || payloadCode === "COMPLETED") {
-        isSuccess = true;
-      } else if (
-        payloadCode === "PAYMENT_ERROR" ||
-        payloadCode === "PAYMENT_DECLINED" ||
-        payloadCode === "FAILED"
-      ) {
-        isFail = true;
-      }
+      verifiedPayload = decoded;
     }
 
-    if (isSuccess) {
-      const wasAlreadyProcessed =
-        order.status === "Processing" ||
-        order.status === "Delivered" ||
-        order.paymentDetails?.paymentStatus === "COMPLETED";
-
-      order.status = "Processing";
-      order.paymentDetails = {
-        ...order.paymentDetails,
-        merchantTransactionId,
-        providerReferenceId:
-          statusResult?.paymentId ||
-          statusResult?.data?.providerReferenceId ||
-          decoded?.data?.providerReferenceId ||
-          order.paymentDetails?.providerReferenceId ||
-          `PE_${Date.now()}`,
-        paymentStatus: "COMPLETED",
-        completedAt: new Date(),
-        rawResponse: statusResult || decoded,
-      };
-      await order.save();
-
-      if (!wasAlreadyProcessed) {
-        try {
-          await handleProductQuantity(order.cart);
-        } catch (stockErr) {
-          console.error("[PhonePe Webhook Stock Error]", stockErr);
-        }
-        responseCache.invalidate?.();
-        sendOrderNotifications(order);
-      }
-    } else if (isFail) {
-      order.status = "Cancel";
-      order.paymentDetails = {
-        ...order.paymentDetails,
-        merchantTransactionId,
-        paymentStatus: "FAILED",
-        failedAt: new Date(),
-        rawResponse: statusResult || decoded,
-      };
-      await order.save();
-    }
+    await reconcilePhonePeOrder({
+      order,
+      txId: merchantTransactionId,
+      statusPayload: verifiedPayload,
+      handleProductQuantity,
+      responseCache,
+      sendOrderNotifications,
+    });
 
     return res.status(200).send({ success: true });
   } catch (err) {
@@ -1393,7 +1276,35 @@ const getPhonePeStatusApi = async (req, res) => {
   try {
     const { transactionId } = req.params;
     const result = await checkPhonePeStatus(transactionId);
-    res.send(result);
+
+    // Opportunistically reconcile any matching pending order in DB
+    let matchedOrder = await Order.findOne({
+      $or: [
+        { "paymentDetails.merchantTransactionId": transactionId },
+        { merchantTransactionId: transactionId },
+      ],
+    });
+
+    let reconciledOutcome = null;
+    if (matchedOrder && matchedOrder.paymentMethod === "PhonePe" && matchedOrder.status === "Pending") {
+      const syncResult = await reconcilePhonePeOrder({
+        order: matchedOrder,
+        txId: transactionId,
+        statusPayload: result,
+        handleProductQuantity,
+        responseCache,
+        sendOrderNotifications,
+      });
+      matchedOrder = syncResult.order || matchedOrder;
+      reconciledOutcome = syncResult.outcome;
+    }
+
+    res.send({
+      ...result,
+      reconciledOutcome,
+      orderId: matchedOrder?._id || null,
+      orderStatus: matchedOrder?.status || null,
+    });
   } catch (err) {
     res.status(500).send({ message: err.message });
   }
@@ -1452,10 +1363,12 @@ const linkEmailToOrder = async (req, res) => {
     order.confirmationEmailSent = false;
     await order.save();
 
-    // Trigger order confirmation email with invoice PDF attached
-    sendOrderNotifications(order).catch((err) => {
-      console.error("[linkEmailToOrder] sendOrderNotifications error:", err.message);
-    });
+    // Trigger order confirmation email with invoice PDF attached only when order is paid/confirmed
+    if (Order.isInvoiceAllowed(order)) {
+      sendOrderNotifications(order).catch((err) => {
+        console.error("[linkEmailToOrder] sendOrderNotifications error:", err.message);
+      });
+    }
 
     const sanitized = sanitizeOrderForCustomer(order.toObject ? order.toObject() : order);
     res.send({

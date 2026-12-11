@@ -25,9 +25,9 @@ const useError = () => {
 
       // notifyError("Your Session is expired! Please Click on Login again");
       const timeoutId = setTimeout(() => {
-        // history?.replace(`/login`);
+        const adminDomain = import.meta.env.VITE_APP_ADMIN_DOMAIN;
         window.location.replace(
-          `https://${import.meta.env.VITE_APP_ADMIN_DOMAIN}/login`
+          adminDomain ? `https://${adminDomain}/login` : "/login"
         );
       }, 2500);
       return () => clearTimeout(timeoutId);

@@ -13,6 +13,7 @@ import { Link } from "react-router-dom";
 import { notifyError, notifySuccess } from "@/utils/toast";
 import ShiprocketServices from "@/services/ShiprocketServices";
 import OrderServices from "@/services/OrderServices";
+import { isOrderInvoiceAllowed } from "@/utils/orderInvoiceHelper";
 
 const getDropdownPlacement = (btnEl) => {
   if (!btnEl) return { top: 0, left: 0 };
@@ -152,51 +153,61 @@ const OrderActions = ({ order, handleModalOpen }) => {
             }}
             className="w-48 bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 rounded-xl shadow-2xl py-1 text-xs font-medium text-gray-700 dark:text-gray-200 ring-1 ring-black/5 animate-in fade-in duration-100 select-none overflow-hidden"
           >
-            <Link
-              to={`/order/${order._id}`}
-              className="w-full text-left px-3.5 py-2.5 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2.5 text-gray-700 dark:text-gray-200 transition-colors no-underline"
-              style={{ textDecoration: "none" }}
-              onClick={() => setOpen(false)}
-            >
-              <FiDownload className="text-sm text-gray-400 dark:text-gray-400 shrink-0" />
-              <span>Download Invoice</span>
-            </Link>
+            {isOrderInvoiceAllowed(order) ? (
+              <>
+                <Link
+                  to={`/order/${order._id}`}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2.5 text-gray-700 dark:text-gray-200 transition-colors no-underline"
+                  style={{ textDecoration: "none" }}
+                  onClick={() => setOpen(false)}
+                >
+                  <FiDownload className="text-sm text-gray-400 dark:text-gray-400 shrink-0" />
+                  <span>Download Invoice</span>
+                </Link>
 
-            <Link
-              to={`/order/${order._id}?view=label`}
-              className="w-full text-left px-3.5 py-2.5 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center justify-between transition-colors no-underline"
-              style={{ textDecoration: "none" }}
-              onClick={() => setOpen(false)}
-            >
-              <div className="flex items-center gap-2.5 text-gray-700 dark:text-gray-200">
-                <FiTag className="text-sm text-gray-400 dark:text-gray-400 shrink-0" />
-                <span>Box Label (4x6)</span>
+                <Link
+                  to={`/order/${order._id}?view=label`}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center justify-between transition-colors no-underline"
+                  style={{ textDecoration: "none" }}
+                  onClick={() => setOpen(false)}
+                >
+                  <div className="flex items-center gap-2.5 text-gray-700 dark:text-gray-200">
+                    <FiTag className="text-sm text-gray-400 dark:text-gray-400 shrink-0" />
+                    <span>Box Label (4x6)</span>
+                  </div>
+                  <span className="text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 rounded">
+                    Thermal
+                  </span>
+                </Link>
+
+                <Link
+                  to={`/order/${order._id}`}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2.5 text-gray-700 dark:text-gray-200 transition-colors no-underline"
+                  style={{ textDecoration: "none" }}
+                  onClick={() => setOpen(false)}
+                >
+                  <FiEye className="text-sm text-gray-400 dark:text-gray-400 shrink-0" />
+                  <span>View Invoice</span>
+                </Link>
+              </>
+            ) : (
+              <div className="px-3.5 py-2 text-[11px] text-gray-400 dark:text-gray-400 italic">
+                No Invoice (Unpaid / Cancelled)
               </div>
-              <span className="text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 rounded">
-                Thermal
-              </span>
-            </Link>
-
-            <Link
-              to={`/order/${order._id}`}
-              className="w-full text-left px-3.5 py-2.5 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2.5 text-gray-700 dark:text-gray-200 transition-colors no-underline"
-              style={{ textDecoration: "none" }}
-              onClick={() => setOpen(false)}
-            >
-              <FiEye className="text-sm text-gray-400 dark:text-gray-400 shrink-0" />
-              <span>View Invoice</span>
-            </Link>
+            )}
 
             <div className="border-t border-gray-100 dark:border-gray-700 my-1" />
 
-            <button
-              type="button"
-              className="w-full text-left px-3.5 py-2.5 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600 dark:text-amber-400 flex items-center gap-2.5 font-medium transition-colors"
-              onClick={handleCancelOrder}
-            >
-              <FiXCircle className="text-sm shrink-0" />
-              <span>Cancel Order</span>
-            </button>
+            {order?.status !== "Cancel" && order?.status !== "Cancelled" && (
+              <button
+                type="button"
+                className="w-full text-left px-3.5 py-2.5 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600 dark:text-amber-400 flex items-center gap-2.5 font-medium transition-colors"
+                onClick={handleCancelOrder}
+              >
+                <FiXCircle className="text-sm shrink-0" />
+                <span>Cancel Order</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -204,7 +215,12 @@ const OrderActions = ({ order, handleModalOpen }) => {
               onClick={() => {
                 setOpen(false);
                 if (handleModalOpen) {
-                  handleModalOpen(order._id, `Order #${order.invoice}`);
+                  handleModalOpen(
+                    order._id,
+                    isOrderInvoiceAllowed(order) && order?.invoice
+                      ? `Order #${order.invoice}`
+                      : "Cancelled / Unpaid Order"
+                  );
                 }
               }}
             >

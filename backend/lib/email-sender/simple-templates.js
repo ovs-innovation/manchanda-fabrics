@@ -98,7 +98,7 @@ If you did not create an account, ignore this email.${footerText(shop)}`;
 
 const simpleResetPasswordEmail = (option) => {
   const shop = option.shop_name || "manchanda";
-  const link = `${storeBaseUrl()}/auth/forget-password/${option.token}`;
+  const link = option.resetUrl || `${storeBaseUrl()}/auth/forget-password/${option.token}`;
 
   const text = `Hello,
 

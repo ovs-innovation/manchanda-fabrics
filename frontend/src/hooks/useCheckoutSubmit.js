@@ -725,7 +725,16 @@ const useCheckoutSubmit = (storeSetting) => {
       if (res?.success && res?.url) {
         if (typeof window !== "undefined") {
           try {
+            const currentDraft = getValues ? getValues() : {};
+            sessionStorage.setItem(
+              "checkout_form_draft",
+              JSON.stringify({
+                ...currentDraft,
+                orderType,
+              })
+            );
             sessionStorage.setItem("checkout_pending_order_id", res.orderId || "");
+            sessionStorage.setItem("checkout_pending_tx_id", res.merchantTransactionId || "");
             sessionStorage.setItem("lastOrder", JSON.stringify(orderInfo));
           } catch (e) {
             console.warn("Could not save pending order session:", e);

@@ -10,17 +10,20 @@ const getBrandDomain = () => {
   if (fromEmail.includes("@")) {
     return fromEmail.split("@")[1];
   }
-  const store = (process.env.STORE_URL || "https://Manchanda Fabrics.com").replace(
+  const store = (process.env.STORE_URL || "https://manchandafabric.in").replace(
     /^https?:\/\//,
     ""
   );
-  return store.split("/")[0].replace(/^www\./, "") || "Manchanda Fabrics.com";
+  return store.split("/")[0].replace(/^www\./, "") || "manchandafabric.in";
 };
 
-/** Always same domain as RESEND_FROM — never Gmail in headers/body for Resend sends. */
+/** Reply-to support address (prefers configured EMAIL_REPLY_TO / EMAIL_USER when using SMTP). */
 const getSupportEmail = () => {
   if (process.env.EMAIL_REPLY_TO) {
     return process.env.EMAIL_REPLY_TO.trim();
+  }
+  if (!isResendConfigured() && process.env.EMAIL_USER) {
+    return process.env.EMAIL_USER.trim();
   }
   return `support@${getBrandDomain()}`;
 };
@@ -92,25 +95,6 @@ const prepareMailOptions = (body = {}) => {
 
   if (!mail.text && mail.html) {
     mail.text = body.text || htmlToPlainText(mail.html);
-  }
-
-  if (!useResend) {
-    const hasAttachments =
-      Array.isArray(mail.attachments) && mail.attachments.length > 0;
-
-    // Order invoice emails: keep HTML + attachments for readable confirmation mail.
-    if (!hasAttachments) {
-      delete mail.html;
-
-      if (mail.text) {
-        mail.text = mail.text
-          .replace(/https?:\/\/[^\s]+/g, "")
-          .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "")
-          .replace(/Support:\s*$/im, "")
-          .replace(/\n\s*\n\s*\n/g, "\n\n")
-          .trim();
-      }
-    }
   }
 
   if (!mail.text) {

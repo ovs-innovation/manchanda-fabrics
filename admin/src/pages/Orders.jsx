@@ -34,6 +34,7 @@ import CardItem from "@/components/dashboard/CardItem";
 import CheckBox from "@/components/form/others/CheckBox";
 import DeleteModal from "@/components/modal/DeleteModal";
 import useToggleDrawer from "@/hooks/useToggleDrawer";
+import { isOrderInvoiceAllowed } from "@/utils/orderInvoiceHelper";
 
 const Orders = () => {
   const {
@@ -176,7 +177,7 @@ const Orders = () => {
       const exportData = res?.orders?.map((order) => {
         return {
           _id: order._id,
-          invoice: order.invoice,
+          invoice: isOrderInvoiceAllowed(order) && order.invoice ? order.invoice : "No Invoice",
           orderType: order.orderType || "DIRECT",
           reseller_name: order.reseller_info?.name || "",
           final_customer_name: order.final_customer_info?.name || "",

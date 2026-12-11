@@ -8,7 +8,9 @@ import {
   IoCopyOutline,
   IoMailOutline,
   IoCheckmarkCircleOutline,
+  IoCloseCircleOutline,
 } from "react-icons/io5";
+import Link from "next/link";
 import { FiTruck, FiExternalLink } from "react-icons/fi";
 import { notifySuccess, notifyError } from "@utils/toast";
 import ReactToPrint from "react-to-print";
@@ -130,17 +132,30 @@ const Order = ({ params }) => {
     }
   };
 
-  // Empty cart and clear checkout draft once order details are successfully retrieved and order is valid
+  const isCancelledOrFailed = [
+    "Cancel",
+    "Cancelled",
+    "Failed",
+    "Payment Failed",
+  ].includes(data?.status);
+  const isUnpaidPendingPhonePe =
+    data?.paymentMethod === "PhonePe" &&
+    data?.status === "Pending" &&
+    data?.paymentDetails?.paymentStatus !== "COMPLETED";
+  const isOrderUnpaid = Boolean(data && (isCancelledOrFailed || isUnpaidPendingPhonePe));
+
+  // Empty cart and clear checkout draft ONLY once order is confirmed/paid
   useEffect(() => {
-    if (data && data._id && data.status !== "Cancel") {
+    if (data && data._id && !isOrderUnpaid) {
       clearCartWithDB();
       Cookies.remove("couponInfo");
       if (typeof window !== "undefined") {
         sessionStorage.removeItem("checkout_form_draft");
         sessionStorage.removeItem("checkout_pending_order_id");
+        sessionStorage.removeItem("checkout_pending_tx_id");
       }
     }
-  }, [data, clearCartWithDB]);
+  }, [data, isOrderUnpaid, clearCartWithDB]);
 
   const { showingTranslateValue, currency } = useUtilsFunction();
   const { storeCustomizationSetting, globalSetting } = useGetSetting();
@@ -173,6 +188,34 @@ const Order = ({ params }) => {
         <h2 className="text-xl text-center my-10 mx-auto w-11/12 text-red-400">
           {error?.response?.data?.message || error?.message || String(error)}
         </h2>
+      ) : isOrderUnpaid ? (
+        <div className="max-w-xl mx-auto py-16 px-4">
+          <div className="bg-white rounded-2xl shadow-sm border border-rose-200 p-8 text-center">
+            <div className="w-16 h-16 rounded-full bg-rose-50 text-rose-600 border border-rose-200 mx-auto mb-4 flex items-center justify-center">
+              <IoCloseCircleOutline size={36} />
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900 mb-2">
+              {isCancelledOrFailed ? "Payment Cancelled" : "Payment Not Completed"}
+            </h1>
+            <p className="text-sm text-gray-600 leading-relaxed mb-6">
+              This payment was not completed, so no order has been confirmed and no invoice has been generated.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Link
+                href="/checkout"
+                className="px-6 py-3 rounded-xl bg-[#6D3D2E] hover:bg-[#4A291E] text-white text-sm font-bold transition-colors"
+              >
+                Return to Checkout
+              </Link>
+              <Link
+                href="/"
+                className="px-6 py-3 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-sm font-semibold transition-colors"
+              >
+                Back to Home
+              </Link>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="max-w-screen-2xl mx-auto py-10 px-3 sm:px-6">
           <div className="bg-store-100 rounded-md mb-5 px-4 py-3">

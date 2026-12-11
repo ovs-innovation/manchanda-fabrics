@@ -13,6 +13,7 @@ import {
   FiBell,
   FiSettings,
   FiShoppingCart,
+  FiLock,
 } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import cookies from "js-cookie";
@@ -69,7 +70,10 @@ const Header = () => {
   const handleLogOut = () => {
     dispatch({ type: "USER_LOGOUT" });
     Cookies.remove("adminInfo");
-    window.location.replace(`${import.meta.env.VITE_APP_ADMIN_DOMAIN}/login`);
+    const adminDomain = import.meta.env.VITE_APP_ADMIN_DOMAIN;
+    window.location.replace(
+      adminDomain ? `https://${adminDomain}/login` : "/login"
+    );
   };
 
   const handleNotificationOpen = async () => {
@@ -541,13 +545,32 @@ const Header = () => {
                   </li>
 
                   <li className="justify-between font-serif font-medium py-2 pl-4 transition-colors duration-150 hover:bg-gray-100 text-gray-500 hover:text-store-500 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200">
-                    <Link to="/edit-profile">
+                    <Link to="/edit-profile" onClick={() => setProfileOpen(false)}>
                       <span className="flex items-center text-sm">
                         <FiSettings
                           className="w-4 h-4 mr-3"
                           aria-hidden="true"
                         />
                         <span>{t("EditProfile")}</span>
+                      </span>
+                    </Link>
+                  </li>
+
+                  <li className="justify-between font-serif font-medium py-2 pl-4 transition-colors duration-150 hover:bg-gray-100 text-gray-500 hover:text-store-500 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200">
+                    <Link
+                      to="/edit-profile#change-password"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        setTimeout(() => {
+                          document
+                            .getElementById("change-password")
+                            ?.scrollIntoView({ behavior: "smooth" });
+                        }, 150);
+                      }}
+                    >
+                      <span className="flex items-center text-sm">
+                        <FiLock className="w-4 h-4 mr-3" aria-hidden="true" />
+                        <span>Change Password</span>
                       </span>
                     </Link>
                   </li>

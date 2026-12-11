@@ -37,6 +37,7 @@ import {
 import { notifyError } from "@/utils/toast";
 import useAsync from "@/hooks/useAsync";
 import useFilter from "@/hooks/useFilter";
+import { isOrderInvoiceAllowed } from "@/utils/orderInvoiceHelper";
 import OrderServices from "@/services/OrderServices";
 import NotFound from "@/components/table/NotFound";
 import PageTitle from "@/components/Typography/PageTitle";
@@ -217,7 +218,7 @@ const OrdersByStatus = () => {
       const exportData = res?.orders?.map((order) => {
         return {
           _id: order._id,
-          invoice: order.invoice,
+          invoice: isOrderInvoiceAllowed(order) && order.invoice ? order.invoice : "No Invoice",
           subTotal: getNumberTwo(order.subTotal),
           shippingCost: getNumberTwo(order.shippingCost),
           discount: getNumberTwo(order?.discount),

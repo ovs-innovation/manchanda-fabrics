@@ -39,7 +39,7 @@ const Login = () => {
                 <h1 className="mb-2 text-2xl font-semibold text-store-800 dark:text-store-100 text-center">
                   Login
                 </h1>
-                <form onSubmit={handleSubmit(onSubmit)} className="text-left">
+                <form onSubmit={handleSubmit(onSubmit)} autoComplete="off" className="text-left">
                   <LabelArea label="Email" />
                   <InputArea
                     required={true}
@@ -47,8 +47,8 @@ const Login = () => {
                     label="Email"
                     name="email"
                     type="email"
-                    autoComplete="username"
-                    placeholder="john@doe.com"
+                    autoComplete="off"
+                    placeholder="Enter admin email"
                   />
                   <Error errorName={errors.email} />
                   <div className="mt-6"></div>
@@ -61,7 +61,7 @@ const Login = () => {
                       type={showPassword ? "text" : "password"}
                       placeholder="***************"
                       name="password"
-                      autoComplete="current-password"
+                      autoComplete="new-password"
                       className="mr-2 h-12 p-2 pr-10"
                     />
                     <button

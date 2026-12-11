@@ -10,6 +10,7 @@ const {
   restoreProductQuantity,
 } = require("../lib/stock-controller/others");
 const { checkPhonePeStatus } = require("../lib/phonepe/phonepe");
+const { reconcilePhonePeOrder } = require("../lib/phonepe/orderSync");
 const responseCache = require("../lib/responseCache");
 
 const getAllOrders = async (req, res) => {
@@ -133,55 +134,14 @@ const getAllOrders = async (req, res) => {
           if (txId) {
             try {
               const statusRes = await checkPhonePeStatus(txId);
-              const state = String(
-                statusRes?.state ||
-                statusRes?.data?.state ||
-                statusRes?.code ||
-                ""
-              ).toUpperCase();
-
-              if (
-                state === "COMPLETED" ||
-                state === "PAYMENT_SUCCESS" ||
-                statusRes?.success === true
-              ) {
-                pOrder.status = "Processing";
-                pOrder.paymentDetails = {
-                  ...pOrder.paymentDetails,
-                  merchantTransactionId: txId,
-                  providerReferenceId:
-                    statusRes?.paymentId ||
-                    statusRes?.data?.providerReferenceId ||
-                    `PE_${Date.now()}`,
-                  paymentStatus: "COMPLETED",
-                  completedAt: new Date(),
-                  rawResponse: statusRes,
-                };
-                await pOrder.save();
-                try {
-                  await handleProductQuantity(pOrder.cart);
-                } catch (stkErr) {
-                  console.error("[getAllOrders PhonePe Sync Stock Error]:", stkErr.message);
-                }
-                responseCache.invalidate?.();
-                sendOrderNotifications(pOrder).catch((err) =>
-                  console.error("[getAllOrders PhonePe Sync Notification Error]:", err.message)
-                );
-              } else if (
-                state === "FAILED" ||
-                state === "PAYMENT_ERROR" ||
-                state === "PAYMENT_DECLINED"
-              ) {
-                pOrder.status = "Cancel";
-                pOrder.paymentDetails = {
-                  ...pOrder.paymentDetails,
-                  merchantTransactionId: txId,
-                  paymentStatus: "FAILED",
-                  failedAt: new Date(),
-                  rawResponse: statusRes,
-                };
-                await pOrder.save();
-              }
+              await reconcilePhonePeOrder({
+                order: pOrder,
+                txId,
+                statusPayload: statusRes,
+                handleProductQuantity,
+                responseCache,
+                sendOrderNotifications,
+              });
             } catch (pCheckErr) {
               // Non-blocking for individual orders
             }
@@ -196,7 +156,7 @@ const getAllOrders = async (req, res) => {
     const totalDoc = await Order.countDocuments(queryObject);
     const orders = await Order.find(queryObject)
       .select(
-        "_id invoice paymentMethod subTotal total user_info user cart discount shippingCost status createdAt updatedAt shiprocket orderType reseller_info final_customer_info shippingTrackingId courierName trackingNumber"
+        "_id invoice paymentMethod paymentDetails.paymentStatus subTotal total user_info user cart discount shippingCost status createdAt updatedAt shiprocket orderType reseller_info final_customer_info shippingTrackingId courierName trackingNumber"
       )
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -354,7 +314,7 @@ const getOrderCustomer = async (req, res) => {
 
 const getOrderById = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    let order = await Order.findById(req.params.id);
 
     if (!order) {
       return res.status(404).send({ message: "Order not found" });
@@ -366,55 +326,17 @@ const getOrderById = async (req, res) => {
       if (txId) {
         try {
           const statusRes = await checkPhonePeStatus(txId);
-          const state = String(
-            statusRes?.state ||
-            statusRes?.data?.state ||
-            statusRes?.code ||
-            ""
-          ).toUpperCase();
-
-          if (
-            state === "COMPLETED" ||
-            state === "PAYMENT_SUCCESS" ||
-            statusRes?.success === true
-          ) {
-            order.status = "Processing";
-            order.paymentDetails = {
-              ...order.paymentDetails,
-              merchantTransactionId: txId,
-              providerReferenceId:
-                statusRes?.paymentId ||
-                statusRes?.data?.providerReferenceId ||
-                `PE_${Date.now()}`,
-              paymentStatus: "COMPLETED",
-              completedAt: new Date(),
-              rawResponse: statusRes,
-            };
-            await order.save();
-            try {
-              await handleProductQuantity(order.cart);
-            } catch (stockErr) {
-              console.error("[Admin getOrderById Stock Error]", stockErr);
-            }
-            responseCache.invalidate?.();
-            const { sendOrderNotifications } = require("./customerOrderController");
-            sendOrderNotifications(order).catch((err) =>
-              console.error("[Admin getOrderById Notification Error]:", err.message)
-            );
-          } else if (
-            state === "FAILED" ||
-            state === "PAYMENT_ERROR" ||
-            state === "PAYMENT_DECLINED"
-          ) {
-            order.status = "Cancel";
-            order.paymentDetails = {
-              ...order.paymentDetails,
-              merchantTransactionId: txId,
-              paymentStatus: "FAILED",
-              failedAt: new Date(),
-              rawResponse: statusRes,
-            };
-            await order.save();
+          const { sendOrderNotifications } = require("./customerOrderController");
+          const syncResult = await reconcilePhonePeOrder({
+            order,
+            txId,
+            statusPayload: statusRes,
+            handleProductQuantity,
+            responseCache,
+            sendOrderNotifications,
+          });
+          if (syncResult?.order) {
+            order = syncResult.order;
           }
         } catch (syncErr) {
           console.warn("[Admin getOrderById PhonePe Sync Warning]:", syncErr.message);
@@ -974,8 +896,13 @@ const getDashboardAmount = async (req, res) => {
   lastMonthEndDate.setHours(23, 59, 59, 999); // Set the time to the end of the day
 
   try {
-    // total order amount
+    // total order amount (excluding cancelled, failed, and unpaid pending checkouts)
     const totalAmount = await Order.aggregate([
+      {
+        $match: {
+          status: { $nin: ["Cancel", "Cancelled", "Failed", "Payment Failed", "Pending"] },
+        },
+      },
       {
         $group: {
           _id: null,
@@ -1171,7 +1098,7 @@ const getSalesProfitReport = async (req, res) => {
       const mIdx = orderDate.getMonth();
       const dateStr = orderDate.toISOString().split("T")[0];
 
-      const isCancelled = /cancel|refund|fail/i.test(String(order.status || ""));
+      const isCancelled = /cancel|refund|fail|pending/i.test(String(order.status || ""));
       const grossAmount = Math.max(0, Number(order.total) || 0);
       const subTotal = Math.max(0, Number(order.subTotal) || 0);
       const discount = Math.max(0, Number(order.discount) || 0);
