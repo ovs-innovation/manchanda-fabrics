@@ -549,13 +549,13 @@ const ManchandaHomepage = () => {
               label="Company name"
               value={f.copyrightName}
               onChange={(v) => updateFooter({ copyrightName: v })}
-              placeholder="VastoraTech"
+              placeholder="Manchanda Fabrics"
             />
             <Input
               label="Company link"
               value={f.copyrightUrl}
               onChange={(v) => updateFooter({ copyrightUrl: v })}
-              placeholder="https://vastoratech.com/"
+              placeholder="https://manchandafabric.in/"
             />
           </div>
         </div>

@@ -45,8 +45,8 @@ export const DEFAULT_FOOTER = {
   instagram: "https://www.instagram.com/manchanda.fabrics/",
   facebook: "",
   whatsapp: "919650544554",
-  copyrightName: "VastoraTech",
-  copyrightUrl: "https://vastoratech.com/",
+  copyrightName: "Manchanda Fabrics",
+  copyrightUrl: "https://manchandafabric.in/",
   collectionLinks: [
     { title: "Gaji Silk", href: "/collections/gaji-silk" },
     { title: "Cotton Suits", href: "/collections/cotton-suits" },

@@ -130,8 +130,16 @@ const Footer = () => {
   const instagramUrl = footer.instagram || "https://www.instagram.com/manchanda.fabrics/";
   const facebookUrl = footer.facebook || "";
   const whatsappNumber = String(footer.whatsapp || "").replace(/\D/g, "");
-  const copyrightName = footer.copyrightName || "VastoraTech";
-  const copyrightUrl = footer.copyrightUrl || "https://vastoratech.com/";
+  const rawCopyrightName = (footer.copyrightName || "").trim();
+  const copyrightName =
+    !rawCopyrightName || rawCopyrightName.toLowerCase() === "vastoratech"
+      ? t("Manchanda Fabrics")
+      : rawCopyrightName;
+  const rawCopyrightUrl = (footer.copyrightUrl || "").trim();
+  const copyrightUrl =
+    !rawCopyrightUrl || rawCopyrightUrl.toLowerCase().includes("vastoratech")
+      ? "/"
+      : rawCopyrightUrl;
 
   const socialIconClass =
     "inline-flex w-9 h-9 rounded-full border border-neutral-300 bg-white/90 items-center justify-center text-neutral-600 hover:text-[#9C6A5A] hover:border-[#9C6A5A] transition-colors";
@@ -304,20 +312,32 @@ const Footer = () => {
         </div>
 
         {/* Bottom bar */}
-        <div className="mt-16 py-5 border-t border-[#00000012] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#6a6a6a]">
-          <p>
-            {t("Copyright")} © {new Date().getFullYear()}{" "}
-            <a
-              href={copyrightUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="font-semibold hover:underline"
-              style={{ color: FOOTER_ACCENT }}
-            >
-              {copyrightName}
-            </a>
-            . {t("All rights reserved.")}
-          </p>
+        <div className="mt-16 pt-5 pb-20 lg:pb-5 border-t border-[#00000012] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#6a6a6a]">
+          <div className="flex flex-col items-center sm:items-start gap-1.5 text-center sm:text-left">
+            <p>
+              {t("Copyright")} © {new Date().getFullYear()}{" "}
+              <Link
+                href={copyrightUrl}
+                className="font-semibold hover:underline"
+                style={{ color: FOOTER_ACCENT }}
+              >
+                {copyrightName}
+              </Link>
+              . {t("All rights reserved.")}
+            </p>
+            <p className="text-[10px] tracking-[0.22em] uppercase font-medium text-[#7a7a7a]">
+              DEVELOPED BY{" "}
+              <a
+                href="https://vastoratech.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold hover:underline transition-colors"
+                style={{ color: FOOTER_ACCENT }}
+              >
+                VASTORATECH
+              </a>
+            </p>
+          </div>
           <div className="flex items-center gap-3 uppercase tracking-[0.2em] text-[10px] font-medium text-[#8a8a8a]">
             <span>{t("AMEX")}</span>
             <span>{t("MC")}</span>
