@@ -6,9 +6,11 @@ import { mergeHomepage } from "@utils/homepageDefaults";
 import { isRetiredMediaUrl } from "@utils/brandAssets";
 
 const FALLBACK_HERO_VIDEO = "/v1.mp4";
+const FALLBACK_MOBILE_HERO_VIDEO = "/v1-mobile.mp4";
+const HERO_POSTER = "/v1-poster.jpg";
 // Never stream raw Cloudinary videos for the homepage hero banner.
 // Cloudinary Free tier has strict bandwidth (25 GB/mo); streaming a raw video exhausts credits rapidly.
-// Local video /main1.mp4 is 2.6 MB, loads instantly, and costs 0 Cloudinary bandwidth.
+// Keep hero videos locally in /public (~1.65 MB mobile / ~2.9 MB desktop) for 0 Cloudinary bandwidth.
 const usableVideo = (src) => {
   if (!src || typeof src !== "string") return null;
   const trimmed = src.trim();
@@ -22,8 +24,8 @@ const usableVideo = (src) => {
 const HeroBanner = ({ homepage: homepageProp }) => {
   const homepage = mergeHomepage(homepageProp);
   const { t } = useTranslation("common");
-  const desktopVideoRef = React.useRef(null);
-  const mobileVideoRef = React.useRef(null);
+  const containerRef = React.useRef(null);
+  const videoRef = React.useRef(null);
 
   const rawWelcome = homepage.heroWelcome || t("hero_welcome_text");
   const rawWelcomeStr =
@@ -37,59 +39,81 @@ const HeroBanner = ({ homepage: homepageProp }) => {
   const brandText = homepage.heroBrandName || t("hero_brand_text");
 
   const desktopVideo = usableVideo(homepage.heroVideo) || FALLBACK_HERO_VIDEO;
-  const mobileVideo = usableVideo(homepage.heroMobileVideo);
-  const sharedVideo = !mobileVideo || mobileVideo === desktopVideo;
+  const customMobile = usableVideo(homepage.heroMobileVideo);
+  const mobileVideo =
+    customMobile || (desktopVideo === FALLBACK_HERO_VIDEO ? FALLBACK_MOBILE_HERO_VIDEO : desktopVideo);
 
-  const [desktopSrc, setDesktopSrc] = React.useState(desktopVideo);
-  const [mobileSrc, setMobileSrc] = React.useState(mobileVideo || desktopVideo);
+  const [activeSrc, setActiveSrc] = React.useState(null);
+  const [videoReady, setVideoReady] = React.useState(false);
 
+  // Pick a single device-appropriate local source on mount so mobile never downloads desktop's larger file.
   React.useEffect(() => {
-    setDesktopSrc(desktopVideo);
-    setMobileSrc(mobileVideo || desktopVideo);
+    if (typeof window === "undefined") return;
+    const isMobile = window.matchMedia("(max-width: 767px)").matches;
+    setActiveSrc(isMobile ? mobileVideo : desktopVideo);
+    setVideoReady(false);
   }, [desktopVideo, mobileVideo]);
 
-  const handleDesktopError = () => {
-    if (desktopSrc !== FALLBACK_HERO_VIDEO) {
-      setDesktopSrc(FALLBACK_HERO_VIDEO);
-    }
-  };
+  // Pause hero video when scrolled out of view to free mobile GPU/decoder during category scrolling.
+  React.useEffect(() => {
+    const container = containerRef.current;
+    const video = videoRef.current;
+    if (!container || !video || typeof IntersectionObserver === "undefined") return;
 
-  const handleMobileError = () => {
-    if (mobileSrc !== FALLBACK_HERO_VIDEO) {
-      setMobileSrc(FALLBACK_HERO_VIDEO);
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry) return;
+        if (entry.isIntersecting) {
+          video.play().catch(() => null);
+        } else {
+          video.pause();
+        }
+      },
+      { threshold: 0.05 }
+    );
+    obs.observe(container);
+    return () => obs.disconnect();
+  }, [activeSrc]);
+
+  const handleVideoError = () => {
+    if (activeSrc && activeSrc !== FALLBACK_HERO_VIDEO) {
+      setActiveSrc(FALLBACK_HERO_VIDEO);
     }
   };
 
   return (
     <div
+      ref={containerRef}
       id="hero-section"
-      className="relative w-full h-[50vh] min-h-[350px] max-h-[440px] sm:h-[58vh] sm:min-h-[420px] sm:max-h-[520px] md:h-[75vh] md:min-h-[520px] md:max-h-[700px] lg:h-[80vh] lg:max-h-[760px] bg-[#111111] overflow-hidden flex items-center justify-center"
+      className="relative w-full h-[50vh] min-h-[350px] max-h-[440px] sm:h-[58vh] sm:min-h-[420px] sm:max-h-[520px] md:h-[75vh] md:min-h-[520px] md:max-h-[700px] lg:h-[80vh] lg:max-h-[760px] bg-[#1a1412] overflow-hidden flex items-center justify-center"
     >
-      {/* ── 1. DESKTOP VIDEO (Hidden on mobile, block on md+) ── */}
-      <video
-        ref={desktopVideoRef}
-        autoPlay
-        loop
-        muted
-        playsInline
-        preload="metadata"
-        onError={handleDesktopError}
-        className={`${sharedVideo ? "block" : "hidden md:block"} absolute inset-0 w-full h-full object-cover object-center z-0 pointer-events-none`}
-        src={desktopSrc}
+      {/* ── 1. INSTANT POSTER (renders immediately on SSR/0ms — zero grey placeholder) ── */}
+      <img
+        src={HERO_POSTER}
+        alt=""
+        aria-hidden="true"
+        fetchPriority="high"
+        decoding="async"
+        className="absolute inset-0 w-full h-full object-cover object-center z-0 pointer-events-none"
       />
 
-      {/* ── 2. MOBILE HERO VIDEO (Full zoom object-cover — no black empty space) ── */}
-      {!sharedVideo && (
+      {/* ── 2. SINGLE LOCAL VIDEO (mobile ~1.65 MB / desktop ~2.9 MB, faststart) ── */}
+      {activeSrc && (
         <video
-          ref={mobileVideoRef}
+          ref={videoRef}
           autoPlay
           loop
           muted
           playsInline
           preload="metadata"
-          onError={handleMobileError}
-          className="block md:hidden absolute inset-0 w-full h-full object-cover object-center z-0 pointer-events-none"
-          src={mobileSrc}
+          poster={HERO_POSTER}
+          onLoadedData={() => setVideoReady(true)}
+          onPlaying={() => setVideoReady(true)}
+          onError={handleVideoError}
+          className={`absolute inset-0 w-full h-full object-cover object-center z-[1] pointer-events-none transition-opacity duration-500 ${
+            videoReady ? "opacity-100" : "opacity-0"
+          }`}
+          src={activeSrc}
         />
       )}
 

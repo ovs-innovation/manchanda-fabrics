@@ -197,6 +197,7 @@ const server = app.listen(PORT, () => {
       "/api/setting/store-setting/all",
       "/api/category/show",
       "/api/products/store",
+      "/api/products/store?slim=1",
       "/api/products/show",
     ]);
   if (mongoose.connection.readyState === 1) warmStorefront();

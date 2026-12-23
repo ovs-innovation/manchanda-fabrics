@@ -44,7 +44,6 @@
 
 html {
   background-color: #F9F6F1;
-  scroll-behavior: smooth;
 }
 
 body {
@@ -145,6 +144,7 @@ body {
       opacity: 0.35;
       transform: scale(0.99);
     }
+
     to {
       opacity: 1;
       transform: scale(1);
@@ -2255,4 +2255,4 @@ p:not(:last-of-type) {
   touch-action: pan-y !important;
   -webkit-user-select: none;
   user-select: none;
-}
+}

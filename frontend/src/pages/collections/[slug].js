@@ -98,6 +98,7 @@ const CollectionsSlug = ({
   attributes,
   categories: serverCategories = [],
   initialSelectedCategories = [],
+  initialIsFullCatalog = false,
 }) => {
   const { t } = useTranslation("common");
   const { showingTranslateValue } = useUtilsFunction();
@@ -123,7 +124,29 @@ const CollectionsSlug = ({
 
   // Maintain local products state so we can refetch when query params change (sort/query etc.)
   const [initialProducts, setInitialProducts] = useState(products || []);
+  const [isFullCatalogLoaded, setIsFullCatalogLoaded] = useState(Boolean(initialIsFullCatalog));
   const [categories, setCategories] = useState(serverCategories || []);
+
+  useEffect(() => {
+    setInitialProducts(products || []);
+    setIsFullCatalogLoaded(Boolean(initialIsFullCatalog));
+  }, [products, initialIsFullCatalog]);
+
+  const ensureFullCatalogLoaded = async () => {
+    if (isFullCatalogLoaded) return;
+    setIsLoading(true);
+    try {
+      const res = await ProductServices.getShowingStoreProducts({ slim: true });
+      if (res?.products) {
+        setInitialProducts(res.products);
+        setIsFullCatalogLoaded(true);
+      }
+    } catch (err) {
+      console.error("Error fetching full collection catalog:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (serverCategories && serverCategories.length > 0) {
@@ -274,7 +297,11 @@ const CollectionsSlug = ({
 
   const handleCategoryChange = (catIdOrIds) => {
     isSidebarAction.current = true;
+    const hadSearchQuery = Boolean(router.query.query);
     clearSearchQuery();
+    if (!hadSearchQuery) {
+      ensureFullCatalogLoaded();
+    }
 
     if (catIdOrIds === "all") {
       setSelectedCategories([]);
@@ -322,12 +349,16 @@ const CollectionsSlug = ({
 
   const handleClearAll = () => {
     isSidebarAction.current = true;
+    const hadSearchQuery = Boolean(router.query.query);
     setPriceRange({ min: 0, max: 100000 });
     setSelectedCategories([]);
     setSelectedRating(0);
     setSelectedDiscount(0);
     setSelectedColor("");
     clearSearchQuery();
+    if (!hadSearchQuery) {
+      ensureFullCatalogLoaded();
+    }
   };
 
   // Mobile search state
@@ -730,17 +761,34 @@ export const getServerSideProps = async (context) => {
   }
   const { query, params } = context;
   const slug = params?.slug || query?.slug;
+  const genericSlugs = new Set([
+    "all",
+    "all-collections",
+    "suits",
+    "fabrics",
+    "suit",
+    "fabric",
+  ]);
+  const isSpecificSlug = Boolean(
+    slug && !genericSlugs.has(String(slug).toLowerCase().trim())
+  );
+  const scopedCategory = query?._id
+    ? String(query._id)
+    : isSpecificSlug
+    ? String(slug)
+    : "";
 
   const [dataResult, attributesResult, categoriesResult] = await Promise.allSettled([
     ProductServices.getShowingStoreProducts({
-      category: "",
+      category: scopedCategory,
       title: query?.query ? encodeURIComponent(query.query) : "",
+      slim: true,
     }),
     AttributeServices.getShowingAttributes({}),
     CategoryServices.getShowingCategory(),
   ]);
 
-  const data = dataResult.status === "fulfilled" ? dataResult.value : null;
+  let data = dataResult.status === "fulfilled" ? dataResult.value : null;
   const attributes =
     attributesResult.status === "fulfilled" ? attributesResult.value : [];
   const categories =
@@ -751,6 +799,18 @@ export const getServerSideProps = async (context) => {
     const matched = findCategoryBySlugOrId(categories, slug);
     if (matched?._id) {
       initialSelectedCategories = [String(matched._id)];
+      if (
+        (!data?.products || data.products.length === 0) &&
+        scopedCategory &&
+        String(matched._id) !== scopedCategory
+      ) {
+        const retryData = await ProductServices.getShowingStoreProducts({
+          category: String(matched._id),
+          title: query?.query ? encodeURIComponent(query.query) : "",
+          slim: true,
+        }).catch(() => null);
+        if (retryData) data = retryData;
+      }
     } else {
       initialSelectedCategories = [String(slug)];
     }
@@ -762,6 +822,7 @@ export const getServerSideProps = async (context) => {
       products: data?.products || [],
       categories: categories || [],
       initialSelectedCategories,
+      initialIsFullCatalog: !scopedCategory && !query?.query,
     },
   };
 };

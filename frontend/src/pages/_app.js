@@ -56,16 +56,16 @@ function MyApp({ Component, pageProps }) {
 
       setIsNavigating(true);
 
-      // Only show full-screen branded preloader if route takes longer than 2000ms (slow network)
+      // Show branded preloader after 350ms so taps get prompt visual feedback instead of feeling frozen
       fullScreenTimer = setTimeout(() => {
         setRouteLoading(true);
-      }, 2000);
+      }, 350);
 
-      // Safety watchdog: ensure loading indicators clear if route fails or hangs
+      // Safety watchdog: allow slower mobile networks time to finish before resetting UI state
       watchdogTimer = setTimeout(() => {
         setIsNavigating(false);
         setRouteLoading(false);
-      }, 4500);
+      }, 15000);
     };
 
     const handleComplete = () => {
@@ -75,16 +75,22 @@ function MyApp({ Component, pageProps }) {
       setRouteLoading(false);
     };
 
+    const handleError = (err) => {
+      // If cancelled because a newer navigation started, let the newer route manage the loader
+      if (err?.cancelled) return;
+      handleComplete();
+    };
+
     router.events.on("routeChangeStart", handleStart);
     router.events.on("routeChangeComplete", handleComplete);
-    router.events.on("routeChangeError", handleComplete);
+    router.events.on("routeChangeError", handleError);
 
     return () => {
       if (fullScreenTimer) clearTimeout(fullScreenTimer);
       if (watchdogTimer) clearTimeout(watchdogTimer);
       router.events.off("routeChangeStart", handleStart);
       router.events.off("routeChangeComplete", handleComplete);
-      router.events.off("routeChangeError", handleComplete);
+      router.events.off("routeChangeError", handleError);
     };
   }, [router]);
 
@@ -169,10 +175,10 @@ function MyApp({ Component, pageProps }) {
                   <CartProvider>
                     <DefaultSeo />
                     <div
-                      className={`transition-all duration-200 ease-out ${
+                      className={`transition-opacity duration-150 ease-out ${
                         isNavigating
-                          ? "opacity-60 filter blur-[0.4px] pointer-events-none"
-                          : "opacity-100 filter-none"
+                          ? "opacity-75 pointer-events-none"
+                          : "opacity-100"
                       }`}
                     >
                       <Component {...pageProps} />

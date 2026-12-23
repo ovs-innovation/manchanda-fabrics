@@ -186,6 +186,7 @@ const Search = ({
   attributes,
   categories: serverCategories = [],
   initialSeo,
+  initialIsFullCatalog = false,
 }) => {
   const { t } = useTranslation("common");
   const router = useRouter();
@@ -208,7 +209,29 @@ const Search = ({
 
   // Maintain local products state so we can refetch when query params change (category/_id etc.)
   const [initialProducts, setInitialProducts] = useState(products || []);
+  const [isFullCatalogLoaded, setIsFullCatalogLoaded] = useState(Boolean(initialIsFullCatalog));
   const [categories, setCategories] = useState(serverCategories || []);
+
+  useEffect(() => {
+    setInitialProducts(products || []);
+    setIsFullCatalogLoaded(Boolean(initialIsFullCatalog));
+  }, [products, initialIsFullCatalog]);
+
+  const ensureFullCatalogLoaded = async () => {
+    if (isFullCatalogLoaded) return;
+    setIsLoading(true);
+    try {
+      const res = await ProductServices.getShowingStoreProducts({ slim: true });
+      if (res?.products) {
+        setInitialProducts(res.products);
+        setIsFullCatalogLoaded(true);
+      }
+    } catch (err) {
+      console.error("Error fetching full search catalog:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const activeSeo = useMemo(() => {
     const hasCategoryOrQuery = Boolean(
@@ -367,10 +390,12 @@ const Search = ({
         const response = await ProductServices.getShowingStoreProducts({
           category: "",
           title: q ? encodeURIComponent(q) : "",
+          slim: true,
         });
 
         if (response?.products) {
           setInitialProducts(response.products);
+          if (!q) setIsFullCatalogLoaded(true);
         }
       } catch (err) {
         console.error("Error fetching products:", err);
@@ -437,7 +462,11 @@ const Search = ({
   // Wrapper functions that clear search query before applying filters
   const handleCategoryChange = (catIdOrIds) => {
     isSidebarAction.current = true;
+    const hadSearchQuery = Boolean(router.query.query);
     clearSearchQuery();
+    if (!hadSearchQuery) {
+      ensureFullCatalogLoaded();
+    }
 
     if (catIdOrIds === "all") {
       setSelectedCategories([]);
@@ -490,12 +519,16 @@ const Search = ({
 
   const handleClearAll = () => {
     isSidebarAction.current = true;
+    const hadSearchQuery = Boolean(router.query.query);
     setPriceRange({ min: 0, max: 100000 });
     setSelectedCategories([]);
     setSelectedRating(0);
     setSelectedDiscount(0);
     setSelectedColor("");
     clearSearchQuery();
+    if (!hadSearchQuery) {
+      ensureFullCatalogLoaded();
+    }
   };
 
   // Mobile search state
@@ -971,12 +1004,29 @@ export const getServerSideProps = async (context) => {
       "public, s-maxage=120, stale-while-revalidate=300"
     );
   }
-  const { query } = context.query;
+  const { query, category, _id } = context.query || {};
+  const genericSlugs = new Set([
+    "fabrics",
+    "suits",
+    "fabric",
+    "suit",
+    "all",
+    "all-collections",
+  ]);
+  const isSpecificCat = Boolean(
+    category && !genericSlugs.has(String(category).toLowerCase().trim())
+  );
+  const scopedCategory = _id
+    ? String(_id)
+    : isSpecificCat
+    ? String(category)
+    : "";
 
   const [dataResult, attributesResult, categoriesResult] = await Promise.allSettled([
     ProductServices.getShowingStoreProducts({
-      category: "",
+      category: scopedCategory,
       title: query ? encodeURIComponent(query) : "",
+      slim: true,
     }),
     AttributeServices.getShowingAttributes({}),
     CategoryServices.getShowingCategory(),
@@ -998,6 +1048,7 @@ export const getServerSideProps = async (context) => {
       attributes: attributes || [],
       products: data?.products || [],
       categories: categories || [],
+      initialIsFullCatalog: !scopedCategory && !query,
       initialSeo: {
         title: initialSeoData.title,
         description: initialSeoData.description,

@@ -21,10 +21,17 @@ const ProductServices = {
     slug = "",
     brand = "",
     tag = "",
+    slim = false,
   } = {}) => {
-    const res = await requests.get(
-      `/products/store?category=${category}&title=${title}&slug=${slug}&brand=${brand}&tag=${tag}`
-    );
+    const params = new URLSearchParams();
+    if (category) params.set("category", category);
+    if (title) params.set("title", title);
+    if (slug) params.set("slug", slug);
+    if (brand) params.set("brand", brand);
+    if (tag) params.set("tag", tag);
+    if (slim) params.set("slim", "1");
+    const qs = params.toString();
+    const res = await requests.get(`/products/store${qs ? `?${qs}` : ""}`);
     return transformStoreData(res || emptyStore);
   },
 

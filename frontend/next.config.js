@@ -65,6 +65,20 @@ const nextConfig = {
       },
     ];
   },
+
+  async headers() {
+    return [
+      {
+        source: "/:file(v1\\.mp4|v1-mobile\\.mp4|v1-poster\\.jpg)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
+    ];
+  },
 };
 
 // Reload webpack and i18n config (clean-reload)

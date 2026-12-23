@@ -51,17 +51,12 @@ const MobileMenu = ({ isOpen, onClose }) => {
   const { state: userState, dispatch } = useContext(UserContext);
   const userInfo = userState?.userInfo;
 
-  // Prefetch main destinations as soon as mobile drawer is open for instant navigation
+  // Prefetch lightweight static destinations only; skip heavy SSR routes on mobile drawer open
   useEffect(() => {
     if (isOpen) {
-      router.prefetch("/").catch(() => {});
-      router.prefetch("/search").catch(() => {});
-      router.prefetch("/new-arrivals").catch(() => {});
       router.prefetch("/contact-us").catch(() => {});
       router.prefetch("/wishlist").catch(() => {});
       router.prefetch("/about-us").catch(() => {});
-      router.prefetch("/user/my-orders").catch(() => {});
-      router.prefetch("/user/dashboard").catch(() => {});
     }
   }, [isOpen, router]);
 

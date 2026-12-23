@@ -906,24 +906,28 @@ const PRODUCT_POPULATE = [
   { path: "brand", select: "_id name slug logo coverImage" },
 ];
 
-const fetchProductsByIds = async (ids = []) => {
+// Fields needed for collection/search/homepage product cards & filters.
+// Excludes large HTML descriptions, FAQs, manufacturer details, and custom sections on slim list queries.
+const CARD_LIST_SELECT =
+  "_id title slug prices image images featuredImage hoverImage category categorySlug categoryName categories brand stock isCombination variants colorVariants defaultColorName defaultColorCode averageRating totalRatings totalReviews tag badge badgeText createdAt sales shippingCost isShippingFree variantFilters";
+
+const fetchProductsByIds = async (ids = [], selectFields = null) => {
   if (!Array.isArray(ids) || ids.length === 0) return [];
   const validIds = ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
   if (validIds.length === 0) return [];
 
-  const docs = await Product.find({ _id: { $in: validIds }, status: "show" })
-    .populate(PRODUCT_POPULATE)
-    .lean();
+  let q = Product.find({ _id: { $in: validIds }, status: "show" });
+  if (selectFields) q = q.select(selectFields);
+  const docs = await q.populate(PRODUCT_POPULATE).lean();
   const byId = new Map(docs.map((doc) => [String(doc._id), doc]));
   return validIds.map((id) => byId.get(String(id))).filter(Boolean);
 };
 
-const fetchProductsByPlacementTag = async (flag, sort, limit = 20) =>
-  Product.find({ status: "show", tag: flag })
-    .populate(PRODUCT_POPULATE)
-    .sort(sort)
-    .limit(limit)
-    .lean();
+const fetchProductsByPlacementTag = async (flag, sort, limit = 20, selectFields = null) => {
+  let q = Product.find({ status: "show", tag: flag });
+  if (selectFields) q = q.select(selectFields);
+  return q.populate(PRODUCT_POPULATE).sort(sort).limit(limit).lean();
+};
 
 const DEFAULT_LIST_LIMIT = 500;
 const HOMEPAGE_SECTION_LIMIT = 20;
@@ -1021,15 +1025,39 @@ const getShowingStoreProducts = async (req, res) => {
 
     // console.log("getShowingStoreProducts");
 
-    const { category, title, slug, brand, tag } = req.query;
+    const { category, title, slug, brand, tag, slim } = req.query;
+    const isSlim = slim === "1" || slim === "true";
+    const listSelect = isSlim && !slug ? CARD_LIST_SELECT : null;
     // console.log("title", title);
 
     // console.log("query", req);
     if (category) {
+      const expandCategoryWithDescendants = async (seedIds) => {
+        const allCats = await Category.find({ status: "show" }).select("_id parentId").lean();
+        const idSet = new Set(seedIds.map((id) => String(id)));
+        let added = true;
+        while (added) {
+          added = false;
+          for (const cat of allCats) {
+            const cid = String(cat._id);
+            const pid = cat.parentId ? String(cat.parentId) : "";
+            if (pid && idSet.has(pid) && !idSet.has(cid)) {
+              idSet.add(cid);
+              added = true;
+            }
+          }
+        }
+        return allCats
+          .filter((cat) => idSet.has(String(cat._id)))
+          .map((cat) => cat._id);
+      };
+
       if (mongoose.Types.ObjectId.isValid(category)) {
+        const expandedIds = await expandCategoryWithDescendants([category]);
+        const idsToMatch = expandedIds.length > 0 ? expandedIds : [category];
         queryObject.$or = [
-          { category: category },
-          { categories: { $in: [category] } },
+          { category: { $in: idsToMatch } },
+          { categories: { $in: idsToMatch } },
         ];
       } else {
         try {
@@ -1047,10 +1075,10 @@ const getShowingStoreProducts = async (req, res) => {
               ...exactNameQueries,
             ],
             status: "show",
-          }).select("_id");
+          }).select("_id").lean();
 
           if (!matchingCategories || matchingCategories.length === 0) {
-            const allCategories = await Category.find({ status: "show" }).select("_id slug name");
+            const allCategories = await Category.find({ status: "show" }).select("_id slug name").lean();
             const cleanTarget = decoded.toLowerCase().replace(/[^a-z0-9]/g, "");
             const reducedTarget = cleanTarget.replace(/([a-z])\1+/g, "$1");
 
@@ -1075,7 +1103,11 @@ const getShowingStoreProducts = async (req, res) => {
           }
 
           if (matchingCategories && matchingCategories.length > 0) {
-            const categoryIds = matchingCategories.map((c) => c._id);
+            const expandedIds = await expandCategoryWithDescendants(
+              matchingCategories.map((c) => c._id)
+            );
+            const categoryIds =
+              expandedIds.length > 0 ? expandedIds : matchingCategories.map((c) => c._id);
             queryObject.$or = [
               { category: { $in: categoryIds } },
               { categories: { $in: categoryIds } },
@@ -1181,7 +1213,9 @@ const getShowingStoreProducts = async (req, res) => {
         .limit(12)
         .lean();
     } else if (title || category || brand || tag) {
-      products = await Product.find(queryObject)
+      let filteredQuery = Product.find(queryObject);
+      if (listSelect) filteredQuery = filteredQuery.select(listSelect);
+      products = await filteredQuery
         .populate({ path: "category", select: "name _id slug" })
         .populate({ path: "categories", select: "name _id slug" })
         .populate({ path: "brand", select: "_id name slug logo" })
@@ -1195,8 +1229,10 @@ const getShowingStoreProducts = async (req, res) => {
       }
     } else {
       // Fetch all products for the default view (e.g., /search page without filters)
+      let allShowingQuery = Product.find({ status: "show" });
+      if (listSelect) allShowingQuery = allShowingQuery.select(listSelect);
       const [allShowing, settingDoc] = await Promise.all([
-        Product.find({ status: "show" })
+        allShowingQuery
           .populate(PRODUCT_POPULATE)
           .sort({ createdAt: -1 })
           .limit(DEFAULT_LIST_LIMIT)
@@ -1223,16 +1259,19 @@ const getShowingStoreProducts = async (req, res) => {
       }
 
       // New Arrivals — admin picks → tag fallback → newest
-      popularProducts = await fetchProductsByIds(homepageSettings.newArrivalProductIds);
+      popularProducts = await fetchProductsByIds(homepageSettings.newArrivalProductIds, listSelect);
       if (!popularProducts.length) {
         popularProducts = await fetchProductsByPlacementTag(
           "new-arrival",
           { createdAt: -1 },
-          20
+          20,
+          listSelect
         );
       }
       if (!popularProducts.length) {
-        popularProducts = await Product.find({ status: "show" })
+        let fallbackPopQuery = Product.find({ status: "show" });
+        if (listSelect) fallbackPopQuery = fallbackPopQuery.select(listSelect);
+        popularProducts = await fallbackPopQuery
           .populate(PRODUCT_POPULATE)
           .sort({ createdAt: -1 })
           .limit(20)
@@ -1240,16 +1279,19 @@ const getShowingStoreProducts = async (req, res) => {
       }
 
       // Trending — admin picks → tag fallback → best sellers
-      bestSellingProducts = await fetchProductsByIds(homepageSettings.trendingProductIds);
+      bestSellingProducts = await fetchProductsByIds(homepageSettings.trendingProductIds, listSelect);
       if (!bestSellingProducts.length) {
         bestSellingProducts = await fetchProductsByPlacementTag(
           "trending",
           { sales: -1 },
-          20
+          20,
+          listSelect
         );
       }
       if (!bestSellingProducts.length) {
-        bestSellingProducts = await Product.find({ status: "show" })
+        let fallbackBestQuery = Product.find({ status: "show" });
+        if (listSelect) fallbackBestQuery = fallbackBestQuery.select(listSelect);
+        bestSellingProducts = await fallbackBestQuery
           .populate(PRODUCT_POPULATE)
           .sort({ sales: -1 })
           .limit(20)
@@ -1258,7 +1300,7 @@ const getShowingStoreProducts = async (req, res) => {
 
       manchandaHomepagePayload = buildManchandaHomepagePayload(homepageSettings);
 
-      discountedProducts = await Product.find({
+      let discountedQuery = Product.find({
         status: "show", // Ensure status "show" for discounted products
         $or: [
           {
@@ -1287,7 +1329,9 @@ const getShowingStoreProducts = async (req, res) => {
             ],
           },
         ],
-      })
+      });
+      if (listSelect) discountedQuery = discountedQuery.select(listSelect);
+      discountedProducts = await discountedQuery
         .populate({ path: "category", select: "name _id" })
         .populate({ path: "brand", select: "_id name slug logo" })
         .sort({ createdAt: -1 })

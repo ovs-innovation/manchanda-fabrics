@@ -8,13 +8,11 @@ import "swiper/css/autoplay";
 
 import ReelModal from "@components/home/ReelModal";
 import ProductServices from "@services/ProductServices";
-import { FiShoppingBag } from "react-icons/fi";
+import { FiShoppingBag, FiPlay } from "react-icons/fi";
 import { FaYoutube } from "react-icons/fa";
 import { getOptimizedImageUrl, isRetiredMediaUrl } from "@utils/brandAssets";
 import {
   isYoutubeUrl,
-  getYoutubeVideoId,
-  getYoutubeEmbedUrl,
   getYoutubeThumbnail,
 } from "@utils/youtube";
 
@@ -60,36 +58,37 @@ const HomeShopLatestCarousel = ({ items = [] }) => {
   const [reelsGajjiProducts, setReelsGajjiProducts] = useState([]);
 
   useEffect(() => {
-    ProductServices.getShowingStoreProducts({ category: "gaji-silk" })
-      .then((res) => {
-        const list = res?.products || [];
-        setReelsGajjiProducts(list);
-      })
-      .catch((err) => console.error("Error fetching Gaji Silk products for carousel:", err));
-  }, []);
-
-  const finalItems = useMemo(() => {
-    if (reelsGajjiProducts.length === 0) return [];
-    return reelsGajjiProducts.slice(0, 9);
-  }, [reelsGajjiProducts]);
-
-  useEffect(() => {
     let alive = true;
     fetch("/api/reels")
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
         if (!alive || !json) return;
+        const dbReels = Array.isArray(json.reels) ? json.reels : [];
         setReelsData({
-          reels: Array.isArray(json.reels) ? json.reels : [],
+          reels: dbReels,
           videos: Array.isArray(json.videos) ? json.videos : [],
           manifest: json.manifest || { products: {}, categories: {} },
         });
+        // Only fetch fallback Gaji Silk products if DB reels are empty
+        if (dbReels.length === 0) {
+          ProductServices.getShowingStoreProducts({ category: "gaji-silk", slim: true })
+            .then((res) => {
+              if (!alive) return;
+              setReelsGajjiProducts(res?.products || []);
+            })
+            .catch((err) => console.error("Error fetching Gaji Silk products for carousel:", err));
+        }
       })
       .catch(() => null);
     return () => {
       alive = false;
     };
   }, []);
+
+  const finalItems = useMemo(() => {
+    if (reelsGajjiProducts.length === 0) return [];
+    return reelsGajjiProducts.slice(0, 9);
+  }, [reelsGajjiProducts]);
 
   const getReelSrc = useMemo(() => {
     const productMap = reelsData.manifest?.products || {};
@@ -304,30 +303,18 @@ const HomeShopLatestCarousel = ({ items = [] }) => {
                     <div className="aspect-[9/16] bg-black overflow-hidden relative">
                       {isYoutubeUrl(video) ? (
                         <div className="absolute inset-0 w-full h-full bg-black overflow-hidden flex items-center justify-center">
-                          {image && (
+                          {(image || getYoutubeThumbnail(video)) && (
                             <img
-                              src={getOptimizedImageUrl(image, 450, 800)}
+                              src={image ? getOptimizedImageUrl(image, 450, 800) : getYoutubeThumbnail(video)}
                               alt={title}
-                              className="absolute inset-0 w-full h-full object-cover"
+                              className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                               loading="lazy"
                               decoding="async"
                             />
                           )}
-                          <iframe
-                            src={getYoutubeEmbedUrl(video, {
-                              autoplay: true,
-                              mute: true,
-                              loop: true,
-                              controls: false,
-                            })}
-                            title={title || "YouTube Reel"}
-                            className="w-full h-full pointer-events-none border-0"
-                            style={{
-                              transform: "scale(1.35)",
-                              transformOrigin: "center center",
-                            }}
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          />
+                          <div className="relative z-10 w-11 h-11 rounded-full bg-black/55 border border-white/30 text-white flex items-center justify-center backdrop-blur-xs group-hover:scale-110 transition-transform">
+                            <FiPlay size={18} className="ml-0.5 fill-white" />
+                          </div>
                           <div className="absolute top-2.5 right-2.5 z-10 pointer-events-none">
                             <span className="bg-red-600/90 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md flex items-center gap-1 backdrop-blur-xs">
                               <FaYoutube size={12} /> Reel
@@ -341,8 +328,7 @@ const HomeShopLatestCarousel = ({ items = [] }) => {
                           muted
                           loop
                           playsInline
-                          autoPlay
-                          preload="metadata"
+                          preload="none"
                           poster={image || undefined}
                           ref={(el) => {
                             if (el) videoEls.current.set(key, el);

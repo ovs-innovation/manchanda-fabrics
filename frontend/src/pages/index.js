@@ -43,36 +43,27 @@ const Home = ({
   const [categoriesState, setCategoriesState] = React.useState(categoriesProp || []);
 
   React.useEffect(() => {
-    // Fetch latest showing categories so admin changes reflect immediately
-    CategoryServices.getShowingCategory()
-      .then((liveCats) => {
-        if (Array.isArray(liveCats) && liveCats.length > 0) {
-          setCategoriesState(liveCats);
-        }
-      })
-      .catch(() => {});
+    // Only fetch categories client-side if SSG didn't already supply them (ISR revalidates every 30s)
+    if (!categoriesProp?.length) {
+      CategoryServices.getShowingCategory()
+        .then((liveCats) => {
+          if (Array.isArray(liveCats) && liveCats.length > 0) {
+            setCategoriesState(liveCats);
+          }
+        })
+        .catch(() => {});
+    }
 
     // If SSG returned empty products (e.g. backend was down during build/revalidate), fetch client-side
     if (!productsState.allProducts?.length && !productsState.popularProducts?.length) {
-      Promise.allSettled([
-        ProductServices.getShowingStoreProducts({}),
-        ProductServices.getShowingProducts(),
-        ProductServices.getShowingStoreProducts({ tag: "new-arrival" }),
-      ]).then(([dataResult, allProductsResult, newArrivalsResult]) => {
-        const data = dataResult.status === "fulfilled" ? dataResult.value : null;
-        const allProds = allProductsResult.status === "fulfilled" ? allProductsResult.value : [];
-        const newArrData = newArrivalsResult.status === "fulfilled" ? newArrivalsResult.value : null;
-        const popProds =
-          newArrData?.popularProducts && newArrData.popularProducts.length > 0
-            ? newArrData.popularProducts
-            : data?.popularProducts || [];
-
+      ProductServices.getShowingStoreProducts({ slim: true }).then((data) => {
+        if (!data) return;
         setProductsState({
-          popularProducts: popProds || [],
+          popularProducts: data?.popularProducts || [],
           bestSellingProducts: data?.bestSellingProducts || [],
-          allProducts: allProds || [],
+          allProducts: data?.products || [],
         });
-      });
+      }).catch(() => {});
     }
   }, []);
 
@@ -361,28 +352,22 @@ const slimCatalog = (list) =>
     : [];
 
 export const getStaticProps = async () => {
-  const [dataResult, attributesResult, categoriesResult, allProductsResult, newArrivalsResult] =
-    await Promise.allSettled([
-      ProductServices.getShowingStoreProducts({}),
-      AttributeServices.getShowingAttributes(),
-      CategoryServices.getShowingCategory(),
-      ProductServices.getShowingProducts(),
-      ProductServices.getShowingStoreProducts({ tag: "new-arrival" }),
-    ]);
+  const [dataResult, attributesResult, categoriesResult] = await Promise.allSettled([
+    ProductServices.getShowingStoreProducts({ slim: true }),
+    AttributeServices.getShowingAttributes(),
+    CategoryServices.getShowingCategory(),
+  ]);
 
   const data = dataResult.status === "fulfilled" ? dataResult.value : null;
   const attributes = attributesResult.status === "fulfilled" ? attributesResult.value : [];
   const categories = categoriesResult.status === "fulfilled" ? categoriesResult.value : [];
-  const allProducts = allProductsResult.status === "fulfilled" ? allProductsResult.value : [];
-  const newArrivalsData = newArrivalsResult.status === "fulfilled" ? newArrivalsResult.value : null;
+  const allProducts = data?.products || [];
 
   return {
     props: {
       attributes: attributes || [],
-      popularProducts: (newArrivalsData?.popularProducts && newArrivalsData.popularProducts.length > 0)
-        ? newArrivalsData.popularProducts
-        : (data?.popularProducts || []),
-      bestSellingProducts: data?.bestSellingProducts || [],
+      popularProducts: (data?.popularProducts || []).slice(0, 12),
+      bestSellingProducts: (data?.bestSellingProducts || []).slice(0, 12),
       categories: categories || [],
       allProducts: slimCatalog(allProducts),
       homepage: data?.manchandaHomepage || null,

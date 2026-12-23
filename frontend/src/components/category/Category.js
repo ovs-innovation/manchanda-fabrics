@@ -1,4 +1,4 @@
-import { useContext, useState, useEffect } from "react";
+import { useContext, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/router";
@@ -65,8 +65,12 @@ const Category = () => {
 
   const navigateToCategory = (category) => {
     const slug = getCategorySlug(category, showingTranslateValue);
-    router.push(`/search?category=${slug}&_id=${category._id}`);
     closeCategoryDrawer();
+    if (slug) {
+      router.push(`/collections/${slug}`);
+    } else {
+      router.push(`/search?_id=${category._id}`);
+    }
   };
 
   const otherLinks = [
@@ -76,19 +80,6 @@ const Category = () => {
     { title: "Contact Us", href: "/contact-us", icon: FiPhoneCall },
     { title: "Terms & Conditions", href: "/terms-and-conditions", icon: FiFileText },
   ];
-
-  // Silently prefetch navigation targets as soon as drawer opens so clicks load instantly
-  useEffect(() => {
-    if (categoryDrawerOpen) {
-      router.prefetch("/about-us");
-      router.prefetch("/wishlist");
-      router.prefetch("/contact-us");
-      router.prefetch("/terms-and-conditions");
-      router.prefetch("/user/my-orders");
-      router.prefetch("/user/dashboard");
-      router.prefetch("/search");
-    }
-  }, [categoryDrawerOpen, router]);
 
   return (
     <div className="flex flex-col w-full h-full bg-[#FAF7F5] text-[#3B2A25] scrollbar-hide border-r border-[#E6D1CB]/60">
@@ -169,6 +160,7 @@ const Category = () => {
                       {/* View All Option */}
                       <Link
                         href="/search"
+                        prefetch={false}
                         onClick={closeCategoryDrawer}
                         className="flex items-center justify-between px-3.5 py-3 rounded-lg text-[15px] sm:text-base font-extrabold uppercase tracking-wide text-[#9C6A5A] hover:bg-white hover:text-[#3B2A25] transition-colors group"
                       >
@@ -264,7 +256,7 @@ const Category = () => {
               <li key={item.title}>
                 <Link
                   href={item.href}
-                  prefetch={true}
+                  prefetch={false}
                   onClick={closeCategoryDrawer}
                   className="flex items-center rounded-xl px-4 py-3.5 text-[15px] sm:text-[16px] font-extrabold uppercase tracking-wide text-[#3B2A25]/90 hover:bg-white hover:text-[#9C6A5A] transition-all duration-150"
                 >
