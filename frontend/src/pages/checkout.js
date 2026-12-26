@@ -1312,12 +1312,23 @@ const Checkout = () => {
                             {t("Color")}: <span className="font-medium text-gray-700">{t(item.color)}</span>
                           </p>
                         )}
-                        {item.variant && (
-                          <p className="text-xs text-gray-500 mt-0.5 truncate">
-                            {typeof item.variant === "object"
-                              ? Object.values(item.variant).filter(Boolean).map(v => t(v)).join(", ")
-                              : t(item.variant)}
+                        {item.size && (
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            {t("Size")}: <span className="font-semibold text-gray-800">{item.size}</span>
                           </p>
+                        )}
+                        {item.variant && (
+                          typeof item.variant === "object"
+                            ? Object.values(item.variant).filter(Boolean).length > 0 && (
+                                <p className="text-xs text-gray-500 mt-0.5 truncate">
+                                  {Object.values(item.variant).filter(Boolean).map(v => t(v)).join(", ")}
+                                </p>
+                              )
+                            : (
+                                <p className="text-xs text-gray-500 mt-0.5 truncate">
+                                  {t(item.variant)}
+                                </p>
+                              )
                         )}
                       </div>
 

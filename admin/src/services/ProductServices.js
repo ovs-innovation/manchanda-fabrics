@@ -33,6 +33,9 @@ const ProductServices = {
   updateProduct: async (id, body) => {
     return requests.patch(`/products/${id}`, body);
   },
+  reorderProduct: async ({ id, action, targetPosition }) => {
+    return requests.patch("/products/reorder", { id, action, targetPosition });
+  },
   updateManyProducts: async (body) => {
     return requests.patch("/products/update/many", body);
   },

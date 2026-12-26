@@ -94,6 +94,7 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
   const [originalPrice, setOriginalPrice] = useState(0);
   const [activeImage, setActiveImage] = useState("");
   const [selectedColorVar, setSelectedColorVar] = useState(null);
+  const [selectedSizeVar, setSelectedSizeVar] = useState(null);
   const [stock, setStock] = useState(0);
   const [discount, setDiscount] = useState(0);
   const [selectVariant, setSelectVariant] = useState({});
@@ -233,7 +234,7 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
     }
   }, [product]);
 
-  // Update images, active image, and stock based on color variant selection
+  // Update images, active image, and size/stock based on color variant selection
   useEffect(() => {
     if (selectedColorVar) {
       const imgs = selectedColorVar.images || [];
@@ -247,7 +248,24 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
       if (newImages.length > 0) {
         setActiveImage(newImages[0]);
       }
-      setStock(selectedColorVar.stock);
+
+      const sizes = Array.isArray(selectedColorVar.sizes) ? selectedColorVar.sizes : [];
+      if (sizes.length > 0) {
+        setSelectedSizeVar((prev) => {
+          if (prev?.size) {
+            const matching = sizes.find(
+              (s) => s.size?.trim().toLowerCase() === prev.size.trim().toLowerCase()
+            );
+            if (matching && Number(matching.stock || 0) > 0) return matching;
+          }
+          return sizes.find((s) => Number(s.stock || 0) > 0) || sizes[0];
+        });
+      } else {
+        setSelectedSizeVar(null);
+        setStock(selectedColorVar.stock);
+      }
+    } else {
+      setSelectedSizeVar(null);
     }
   }, [selectedColorVar, product?.featuredImage]);
 
@@ -644,6 +662,66 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
     setSelectVariant({});
   }, [product?._id, product?.slug, productImages]);
 
+  // Sync stock, price, and discount with selected color variant and readymade size
+  useEffect(() => {
+    if (!selectedColorVar) return;
+    const sizes = Array.isArray(selectedColorVar.sizes) ? selectedColorVar.sizes : [];
+
+    if (sizes.length > 0) {
+      const matchedSize =
+        selectedSizeVar?.size &&
+        sizes.find(
+          (s) => s.size?.trim().toLowerCase() === selectedSizeVar.size.trim().toLowerCase()
+        );
+      const activeSize =
+        matchedSize || sizes.find((s) => Number(s.stock || 0) > 0) || sizes[0];
+      const nextStock = Number(activeSize?.stock ?? 0);
+      setStock(nextStock);
+      setQuantity((q) => (nextStock > 0 ? Math.min(Math.max(1, q), nextStock) : 1));
+
+      const basePrice = getNumber(product?.prices?.price ?? 0);
+      const baseOriginal = getNumber(product?.prices?.originalPrice ?? basePrice);
+      const hasCustomPrice = Number(activeSize?.price || 0) > 0;
+      const resolvedPrice = hasCustomPrice ? Number(activeSize.price) : basePrice;
+      const resolvedOriginal =
+        Number(activeSize?.originalPrice || 0) > 0
+          ? Number(activeSize.originalPrice)
+          : hasCustomPrice
+            ? Math.max(baseOriginal, resolvedPrice)
+            : baseOriginal;
+      const resolvedDiscount =
+        resolvedOriginal > resolvedPrice && resolvedOriginal > 0
+          ? Math.round(((resolvedOriginal - resolvedPrice) / resolvedOriginal) * 100)
+          : hasCustomPrice
+            ? 0
+            : getNumber(product?.prices?.discount ?? 0);
+
+      setPrice(resolvedPrice);
+      setOriginalPrice(resolvedOriginal);
+      setDiscount(resolvedDiscount);
+    } else {
+      const colorStock = Number(selectedColorVar.stock ?? 0);
+      setStock(colorStock);
+      setQuantity((q) => (colorStock > 0 ? Math.min(Math.max(1, q), colorStock) : 1));
+
+      if (!product?.variants || product.variants.length === 0) {
+        const basePrice = getNumber(product?.prices?.price ?? 0);
+        const baseOriginal = getNumber(product?.prices?.originalPrice ?? basePrice);
+        setPrice(basePrice);
+        setOriginalPrice(baseOriginal);
+        setDiscount(getNumber(product?.prices?.discount ?? 0));
+      }
+    }
+  }, [
+    selectedColorVar,
+    selectedSizeVar,
+    product?.prices?.price,
+    product?.prices?.originalPrice,
+    product?.prices?.discount,
+    product?.variants,
+    getNumber,
+  ]);
+
   // Calculate expected delivery time
   useEffect(() => {
     const calculateDelivery = async () => {
@@ -885,11 +963,18 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
   }, [activeTab]);
 
   const handleAddToCart = (p) => {
+    const colorSizes = Array.isArray(selectedColorVar?.sizes) ? selectedColorVar.sizes : [];
+    if (colorSizes.length > 0 && !selectedSizeVar?.size) {
+      return notifyError("Please select a size first!");
+    }
+
     if (stock <= 0) {
       return notifyError(
-        selectedColorVar
-          ? `${selectedColorVar.colorName} is currently sold out!`
-          : "This item is currently sold out!"
+        selectedSizeVar?.size
+          ? `${selectedColorVar?.colorName ? `${selectedColorVar.colorName} - ` : ""}Size ${selectedSizeVar.size} is currently sold out!`
+          : selectedColorVar
+            ? `${selectedColorVar.colorName} is currently sold out!`
+            : "This item is currently sold out!"
       );
     }
 
@@ -916,13 +1001,15 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
       : getNumber(selectVariant?.originalPrice ?? product?.prices?.originalPrice ?? currentPrice);
 
     const colorSuffix = selectedColorVar ? `-${selectedColorVar.colorName}` : "";
+    const sizeSuffix = selectedSizeVar?.size ? `-${selectedSizeVar.size}` : "";
     const variantSuffix = hasVariants ? `-${variantTitle?.map((att) => selectVariant[att._id]).join("-")}` : "";
-    const itemId = `${p._id}${colorSuffix}${variantSuffix}`;
+    const itemId = `${p._id}${colorSuffix}${sizeSuffix}${variantSuffix}`;
 
     const baseTitle = dynamicTitle || showingTranslateValue(product?.title);
     const colorText = selectedColorVar ? ` - ${selectedColorVar.colorName}` : "";
+    const sizeText = selectedSizeVar?.size ? ` (Size: ${selectedSizeVar.size})` : "";
     const variantText = hasVariants ? "-" + variantTitle?.map(att => att.variants?.find(v => v._id === selectVariant[att._id])).map(el => showingTranslateValue(el?.name)).join("-") : "";
-    const itemTitle = `${baseTitle}${colorText}${variantText}`;
+    const itemTitle = `${baseTitle}${colorText}${sizeText}${variantText}`;
 
     const newItem = {
       ...updatedProduct,
@@ -932,9 +1019,15 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
       image: selectedColorVar?.images?.[0] || activeImage || product.image?.[0] || product.images?.[0],
       variant: selectVariant,
       color: selectedColorVar?.colorName || undefined,
+      size: selectedSizeVar?.size || undefined,
       colorVariants: product.colorVariants || [],
       price: currentPrice,
       originalPrice: currentOriginalPrice,
+      prices: {
+        ...(product.prices || {}),
+        price: currentPrice,
+        originalPrice: currentOriginalPrice,
+      },
       shippingCost: product.shippingCost !== undefined ? Number(product.shippingCost) : 0,
       isShippingFree: Boolean(product.isShippingFree),
     };
@@ -1091,6 +1184,8 @@ const ProductScreen = ({ product, attributes, relatedProducts }) => {
                 onQuantityChange={setQuantity}
                 selectedColorVar={selectedColorVar}
                 setSelectedColorVar={setSelectedColorVar}
+                selectedSizeVar={selectedSizeVar}
+                setSelectedSizeVar={setSelectedSizeVar}
                 t={t}
               />
 

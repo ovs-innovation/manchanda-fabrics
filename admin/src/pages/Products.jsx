@@ -1,4 +1,4 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import {
   Table,
   TableHeader,
@@ -19,7 +19,6 @@ import { useHistory } from "react-router-dom";
 
 //internal import
 
-import useAsync from "@/hooks/useAsync";
 import { useQuery } from "@tanstack/react-query";
 import useToggleDrawer from "@/hooks/useToggleDrawer";
 import UploadMany from "@/components/common/UploadMany";
@@ -44,35 +43,69 @@ const Products = () => {
   const { t } = useTranslation();
   const history = useHistory();
   const {
-    toggleDrawer,
     lang,
-    currentPage,
-    handleChangePage,
-    searchText,
-    category,
-    setCategory,
-    productBrand,
-    setProductBrand,
-    searchRef,
-    handleSubmitForAll,
-    sortedField,
-    setSortedField,
-    status,
-    setStatus,
     limitData,
+    isUpdate,
+    setIsUpdate,
   } = useContext(SidebarContext);
 
-  const { data, loading, error } = useAsync(() =>
+  // Page-local filter state so Order/other page filters never leak into Products,
+  // and default opens with Published & Live products only.
+  const [currentPage, setCurrentPage] = useState(1);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [productBrand, setProductBrand] = useState("");
+  const [sortedField, setSortedField] = useState("");
+  const [productStatus, setProductStatus] = useState("published");
+
+  const [data, setData] = useState({ products: [], totalDoc: 0, totalCatalogCount: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+
     ProductServices.getAllProducts({
       page: currentPage,
       limit: limitData,
-      category: category,
-      title: searchText,
+      category: selectedCategory,
+      title: searchQuery,
       price: sortedField,
       brand: productBrand,
-      status: status,
+      status: productStatus,
     })
-  );
+      .then((res) => {
+        if (!active) return;
+        setData(res || { products: [], totalDoc: 0, totalCatalogCount: 0 });
+        setError("");
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err?.response?.data?.message || err?.message || "Failed to load products");
+        setLoading(false);
+      });
+
+    if (isUpdate) {
+      setIsUpdate(false);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [
+    currentPage,
+    limitData,
+    selectedCategory,
+    searchQuery,
+    sortedField,
+    productBrand,
+    productStatus,
+    isUpdate,
+    setIsUpdate,
+  ]);
 
   const { data: brandList } = useQuery({
     queryKey: ["adminBrands"],
@@ -80,26 +113,33 @@ const Products = () => {
     staleTime: 15 * 60 * 1000,
   });
 
-  // console.log("product page", data);
-
   // react hooks
   const [isCheckAll, setIsCheckAll] = useState(false);
   const [isCheck, setIsCheck] = useState([]);
 
   const handleSelectAll = () => {
     setIsCheckAll(!isCheckAll);
-    setIsCheck(data?.products.map((li) => li._id));
+    setIsCheck(data?.products?.map((li) => li._id) || []);
     if (isCheckAll) {
       setIsCheck([]);
     }
   };
-  // handle reset field
+
+  const handleFilterSubmit = (e) => {
+    e.preventDefault();
+    setSearchQuery(searchInput.trim());
+    setCurrentPage(1);
+  };
+
+  // handle reset field (returns to Published & Live default view)
   const handleResetField = () => {
-    setCategory("");
+    setSearchInput("");
+    setSearchQuery("");
+    setSelectedCategory("");
     setSortedField("");
     setProductBrand("");
-    setStatus("");
-    searchRef.current.value = "";
+    setProductStatus("published");
+    setCurrentPage(1);
   };
 
   // console.log('productss',products)
@@ -121,7 +161,7 @@ const Products = () => {
         <Card className="min-w-0 shadow-xs overflow-hidden bg-white dark:bg-gray-800 mb-5">
           <CardBody className="">
             <form
-              onSubmit={handleSubmitForAll}
+              onSubmit={handleFilterSubmit}
               className="py-3 md:pb-0 grid gap-4 lg:gap-6 xl:gap-6 xl:flex"
             >
               <div className="flex-grow-0 sm:flex-grow md:flex-grow lg:flex-grow xl:flex-grow">
@@ -179,33 +219,96 @@ const Products = () => {
 
         <Card className="min-w-0 shadow-xs overflow-hidden bg-white dark:bg-gray-800 rounded-t-lg rounded-0 mb-4">
           <CardBody>
+            {/* Quick Published / Hidden visibility filter pills */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-gray-100 dark:border-gray-700">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mr-1">
+                  Show:
+                </span>
+                {[
+                  { value: "published", label: "Published & Live Only" },
+                  { value: "selling", label: "Live & In Stock" },
+                  { value: "unPublished", label: "Hidden / Unpublished" },
+                  { value: "", label: "All Products" },
+                ].map((opt) => {
+                  const active = productStatus === opt.value;
+                  const activeStyle =
+                    opt.value === "unPublished"
+                      ? "bg-amber-600 text-white border-amber-600 shadow-xs"
+                      : opt.value === ""
+                        ? "bg-gray-800 text-white border-gray-800 dark:bg-gray-200 dark:text-gray-900"
+                        : "bg-emerald-600 text-white border-emerald-600 shadow-xs";
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        setProductStatus(opt.value);
+                        setCurrentPage(1);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-bold rounded-full border transition-all ${
+                        active
+                          ? activeStyle
+                          : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-emerald-400"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                {productStatus === "published"
+                  ? "Hidden products are excluded from this view"
+                  : productStatus === "selling"
+                    ? "Published & in-stock products only"
+                    : productStatus === "unPublished"
+                      ? "Showing hidden / draft / non-live products"
+                      : "Showing both published and hidden products"}
+              </span>
+            </div>
+
             <form
-              onSubmit={handleSubmitForAll}
-              className="py-3 grid gap-4 lg:gap-6 xl:gap-6 md:flex xl:flex"
+              onSubmit={handleFilterSubmit}
+              className="py-2 grid gap-4 lg:gap-4 xl:gap-4 md:flex xl:flex"
             >
               <div className="flex-grow-0 md:flex-grow lg:flex-grow xl:flex-grow">
                 <Input
-                  ref={searchRef}
                   type="search"
                   name="search"
+                  value={searchInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSearchInput(val);
+                    if (!val.trim()) {
+                      setSearchQuery("");
+                      setCurrentPage(1);
+                    }
+                  }}
                   placeholder="Search Product"
                 />
-                <button
-                  type="submit"
-                  className="absolute right-0 top-0 mt-5 mr-1"
-                ></button>
               </div>
 
               <div className="flex-grow-0 md:flex-grow lg:flex-grow xl:flex-grow">
-                <SelectCategory setCategory={setCategory} lang={lang} />
+                <SelectCategory
+                  category={selectedCategory}
+                  setCategory={(val) => {
+                    setSelectedCategory(val);
+                    setCurrentPage(1);
+                  }}
+                  onlyPublished={productStatus === "published" || productStatus === "selling"}
+                />
               </div>
 
               <div className="flex-grow-0 md:flex-grow lg:flex-grow xl:flex-grow">
                 <Select
                   value={productBrand || ""}
-                  onChange={(e) => setProductBrand(e.target.value)}
+                  onChange={(e) => {
+                    setProductBrand(e.target.value);
+                    setCurrentPage(1);
+                  }}
                 >
-                  <option value="">{t("ProductBrand")}</option>
+                  <option value="">All Brands</option>
                   {brandList?.map((brand) => (
                     <option key={brand._id} value={brand._id}>
                       {brand?.name?.[lang] || brand?.name?.en || "Untitled"}
@@ -217,9 +320,12 @@ const Products = () => {
               <div className="flex-grow-0 md:flex-grow lg:flex-grow xl:flex-grow">
                 <Select
                   value={sortedField || ""}
-                  onChange={(e) => setSortedField(e.target.value)}
+                  onChange={(e) => {
+                    setSortedField(e.target.value);
+                    setCurrentPage(1);
+                  }}
                 >
-                  <option value="">{t("Price")}</option>
+                  <option value="">Placement / Default Order</option>
                   <option value="low">{t("LowtoHigh")}</option>
                   <option value="high">{t("HightoLow")}</option>
                   <option value="date-added-asc">{t("DateAddedAsc")}</option>
@@ -234,14 +340,17 @@ const Products = () => {
               </div>
               <div className="flex-grow-0 md:flex-grow lg:flex-grow xl:flex-grow">
                 <Select
-                  value={status || ""}
-                  onChange={(e) => setStatus(e.target.value)}
+                  value={productStatus}
+                  onChange={(e) => {
+                    setProductStatus(e.target.value);
+                    setCurrentPage(1);
+                  }}
                 >
-                  <option value="">{t("StatusTbl")}</option>
-                  <option value="published">{t("PublishedTbl")}</option>
-                  <option value="unPublished">{t("Unpublished")}</option>
-                  <option value="selling">{t("StatusSelling")}</option>
+                  <option value="published">Published & Live Only</option>
+                  <option value="selling">Published & In Stock</option>
+                  <option value="unPublished">Hidden / Unpublished</option>
                   <option value="out-of-stock">{t("StatusStock")}</option>
+                  <option value="">All Status (Include Hidden)</option>
                 </Select>
               </div>
               <div className="flex items-center gap-2 flex-grow-0 md:flex-grow lg:flex-grow xl:flex-grow">
@@ -286,6 +395,7 @@ const Products = () => {
                   />
                 </TableCell>
                 <TableCell className="min-w-[190px] sm:min-w-[230px]">{t("ProductNameTbl")}</TableCell>
+                <TableCell className="whitespace-nowrap text-center min-w-[165px]">Placement</TableCell>
                 <TableCell className="whitespace-nowrap">{t("CategoryTbl")}</TableCell>
                 <TableCell className="whitespace-nowrap text-center">MRP Price</TableCell>
                 <TableCell className="whitespace-nowrap text-center">Sale Price</TableCell>
@@ -304,13 +414,15 @@ const Products = () => {
               isCheck={isCheck}
               products={data?.products}
               setIsCheck={setIsCheck}
+              totalCatalogCount={data?.totalCatalogCount || data?.totalDoc || 0}
             />
           </Table>
           <TableFooter>
             <Pagination
+              key={`prod-pag-${productStatus}-${selectedCategory}-${productBrand}-${sortedField}-${searchQuery}`}
               totalResults={data?.totalDoc}
               resultsPerPage={limitData}
-              onChange={handleChangePage}
+              onChange={(p) => setCurrentPage(p)}
               label="Product Page Navigation"
             />
           </TableFooter>

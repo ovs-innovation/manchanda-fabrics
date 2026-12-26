@@ -183,6 +183,51 @@ const findMatchedColorVariant = (product, item) => {
   return variants[0];
 };
 
+/**
+ * Finds the matching size subdocument inside a color/design variant for a given cart item.
+ */
+const findMatchedColorSize = (colorVariant, item) => {
+  if (!colorVariant || !Array.isArray(colorVariant.sizes) || colorVariant.sizes.length === 0) {
+    return null;
+  }
+
+  const rawSize = (
+    item?.size ||
+    item?.variant?.size ||
+    item?.selectedSize ||
+    ""
+  )
+    .toString()
+    .trim()
+    .toLowerCase();
+
+  if (rawSize) {
+    const exact = colorVariant.sizes.find(
+      (s) => String(s?.size || "").trim().toLowerCase() === rawSize
+    );
+    if (exact) return exact;
+  }
+
+  // Fallback: match size suffix at end of item.id or title (e.g. "-Size L" or "-L")
+  const idParts = item?.id ? String(item.id).split("-") : [];
+  if (idParts.length > 2) {
+    const lastSeg = idParts[idParts.length - 1].trim().toLowerCase();
+    const byIdEnd = colorVariant.sizes.find(
+      (s) => String(s?.size || "").trim().toLowerCase() === lastSeg
+    );
+    if (byIdEnd) return byIdEnd;
+  }
+
+  const titleStr = String(item?.title || "").toLowerCase();
+  const byTitle = colorVariant.sizes.find((s) => {
+    const sz = String(s?.size || "").trim().toLowerCase();
+    if (!sz) return false;
+    const escaped = sz.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:size\\s*[:\\-]?\\s*)${escaped}(?:$|[^a-z0-9])`, "i").test(titleStr);
+  });
+  return byTitle || null;
+};
+
 const isNestedVariants = (variants = []) =>
   Array.isArray(variants) &&
   variants.some((v) => v && typeof v === "object" && Array.isArray(v.sizes));
@@ -304,14 +349,14 @@ const decrementVariantStock = (product, variantRef, quantity) => {
 const hasVariantSelection = (item) =>
   Boolean(
     item?.isCombination ||
-      (item?.variant &&
-        typeof item.variant === "object" &&
-        Object.keys(item.variant).length > 0 &&
-        (item.variant._id ||
-          item.variant.productId ||
-          item.variant.color ||
-          item.variant.size ||
-          item.variant.sku))
+    (item?.variant &&
+      typeof item.variant === "object" &&
+      Object.keys(item.variant).length > 0 &&
+      (item.variant._id ||
+        item.variant.productId ||
+        item.variant.color ||
+        item.variant.size ||
+        item.variant.sku))
   );
 
 /**
@@ -333,13 +378,28 @@ const handleProductQuantity = async (cart) => {
       // Case 1: Product has color or design variants
       if (Array.isArray(product.colorVariants) && product.colorVariants.length > 0) {
         const matchedVariant = findMatchedColorVariant(product, p);
-        if (matchedVariant) {
-          const oldStock = Number(matchedVariant.stock || 0);
-          matchedVariant.stock = Math.max(0, oldStock - qty);
-          console.log(`[Stock Decrement] Product "${product.title?.en || product._id}" variant "${matchedVariant.colorName || matchedVariant.designName}": ${oldStock} -> ${matchedVariant.stock} (-${qty})`);
+        const targetVariant = matchedVariant || product.colorVariants[0];
+
+        if (Array.isArray(targetVariant.sizes) && targetVariant.sizes.length > 0) {
+          const matchedSize =
+            findMatchedColorSize(targetVariant, p) ||
+            targetVariant.sizes.find((s) => Number(s.stock || 0) > 0) ||
+            targetVariant.sizes[0];
+          const oldSizeStock = Number(matchedSize.stock || 0);
+          matchedSize.stock = Math.max(0, oldSizeStock - qty);
+          targetVariant.stock = targetVariant.sizes.reduce(
+            (sum, s) => sum + Math.max(0, Number(s.stock || 0)),
+            0
+          );
+          console.log(
+            `[Stock Decrement] Product "${product.title?.en || product._id}" variant "${targetVariant.colorName || targetVariant.designName}" size "${matchedSize.size}": ${oldSizeStock} -> ${matchedSize.stock} (-${qty})`
+          );
         } else {
-          const first = product.colorVariants[0];
-          first.stock = Math.max(0, Number(first.stock || 0) - qty);
+          const oldStock = Number(targetVariant.stock || 0);
+          targetVariant.stock = Math.max(0, oldStock - qty);
+          console.log(
+            `[Stock Decrement] Product "${product.title?.en || product._id}" variant "${targetVariant.colorName || targetVariant.designName}": ${oldStock} -> ${targetVariant.stock} (-${qty})`
+          );
         }
 
         // Always recalculate overall product stock from sum of variants
@@ -393,12 +453,25 @@ const restoreProductQuantity = async (cart) => {
       // Case 1: Product has color or design variants
       if (Array.isArray(product.colorVariants) && product.colorVariants.length > 0) {
         const matchedVariant = findMatchedColorVariant(product, p);
-        if (matchedVariant) {
-          const oldStock = Number(matchedVariant.stock || 0);
-          matchedVariant.stock = oldStock + qty;
-          console.log(`[Stock Restored] Product "${product.title?.en || product._id}" variant "${matchedVariant.colorName || matchedVariant.designName}": ${oldStock} -> ${matchedVariant.stock} (+${qty})`);
+        const targetVariant = matchedVariant || product.colorVariants[0];
+
+        if (Array.isArray(targetVariant.sizes) && targetVariant.sizes.length > 0) {
+          const matchedSize = findMatchedColorSize(targetVariant, p) || targetVariant.sizes[0];
+          const oldSizeStock = Number(matchedSize.stock || 0);
+          matchedSize.stock = oldSizeStock + qty;
+          targetVariant.stock = targetVariant.sizes.reduce(
+            (sum, s) => sum + Math.max(0, Number(s.stock || 0)),
+            0
+          );
+          console.log(
+            `[Stock Restored] Product "${product.title?.en || product._id}" variant "${targetVariant.colorName || targetVariant.designName}" size "${matchedSize.size}": ${oldSizeStock} -> ${matchedSize.stock} (+${qty})`
+          );
         } else {
-          product.colorVariants[0].stock = Number(product.colorVariants[0].stock || 0) + qty;
+          const oldStock = Number(targetVariant.stock || 0);
+          targetVariant.stock = oldStock + qty;
+          console.log(
+            `[Stock Restored] Product "${product.title?.en || product._id}" variant "${targetVariant.colorName || targetVariant.designName}": ${oldStock} -> ${targetVariant.stock} (+${qty})`
+          );
         }
 
         // Always recalculate overall product stock
@@ -449,19 +522,40 @@ const checkStock = async (cart) => {
 
       const reqQty = Math.max(1, Number(item.quantity || 1));
 
-      // Case 1: Color / Design variants
+      // Case 1: Color / Design variants (with optional readymade sizes)
       if (Array.isArray(product.colorVariants) && product.colorVariants.length > 0) {
         const matchedVariant = findMatchedColorVariant(product, item);
         if (matchedVariant) {
-          const varStock = Number(matchedVariant.stock || 0);
-          if (varStock < reqQty) {
-            outOfStockItems.push({
-              _id: product._id,
-              id: item.id,
-              title: `${item.title || product.title?.en || "Product"} (${matchedVariant.colorName || matchedVariant.designName || "Variant"})`,
-              available: varStock,
-              requested: reqQty,
-            });
+          if (Array.isArray(matchedVariant.sizes) && matchedVariant.sizes.length > 0) {
+            const matchedSize = findMatchedColorSize(matchedVariant, item);
+            if (!matchedSize) {
+              outOfStockItems.push({
+                _id: product._id,
+                id: item.id,
+                title: `${item.title || product.title?.en || "Product"} (Please select a valid size)`,
+                available: 0,
+                requested: reqQty,
+              });
+            } else if (Number(matchedSize.stock || 0) < reqQty) {
+              outOfStockItems.push({
+                _id: product._id,
+                id: item.id,
+                title: `${item.title || product.title?.en || "Product"} (${matchedVariant.colorName || matchedVariant.designName || "Variant"} - Size ${matchedSize.size})`,
+                available: Number(matchedSize.stock || 0),
+                requested: reqQty,
+              });
+            }
+          } else {
+            const varStock = Number(matchedVariant.stock || 0);
+            if (varStock < reqQty) {
+              outOfStockItems.push({
+                _id: product._id,
+                id: item.id,
+                title: `${item.title || product.title?.en || "Product"} (${matchedVariant.colorName || matchedVariant.designName || "Variant"})`,
+                available: varStock,
+                requested: reqQty,
+              });
+            }
           }
         } else if (Number(product.stock || 0) < reqQty) {
           outOfStockItems.push({
@@ -543,5 +637,6 @@ module.exports = {
   checkStock,
   findProductForItem,
   findMatchedColorVariant,
+  findMatchedColorSize,
   resolveProductId,
 };

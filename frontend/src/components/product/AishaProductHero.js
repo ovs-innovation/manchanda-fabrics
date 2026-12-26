@@ -37,6 +37,8 @@ const AishaProductHero = ({
   onQuantityChange,
   selectedColorVar,
   setSelectedColorVar,
+  selectedSizeVar,
+  setSelectedSizeVar,
   t,
 }) => {
   const title = dynamicTitle || showingTranslateValue(product?.title);
@@ -376,6 +378,58 @@ const AishaProductHero = ({
                 </>
               );
             })()}
+          </div>
+        )}
+
+        {/* Readymade Size Selector (for selected Color / Design variant) */}
+        {Array.isArray(selectedColorVar?.sizes) && selectedColorVar.sizes.length > 0 && (
+          <div className="mb-6">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2 text-sm text-gray-800 font-medium">
+                <span className="text-gray-500">{t("Select Size")}:</span>
+                <span className="font-bold text-gray-900">
+                  {selectedSizeVar?.size || "-"}
+                </span>
+              </div>
+              {selectedSizeVar && Number(selectedSizeVar.stock ?? 0) <= 0 ? (
+                <span className="text-xs font-semibold text-red-600 uppercase tracking-wider">
+                  {t("Out of Stock")}
+                </span>
+              ) : selectedSizeVar && Number(selectedSizeVar.stock ?? 0) <= 3 ? (
+                <span className="text-xs font-semibold text-amber-700">
+                  {t("Only")} {Number(selectedSizeVar.stock)} {t("left")}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              {selectedColorVar.sizes.map((sizeItem, idx) => {
+                const sStock = Number(sizeItem?.stock ?? 0);
+                const isOut = sStock <= 0;
+                const isSelected =
+                  selectedSizeVar?.size?.trim().toLowerCase() ===
+                  sizeItem?.size?.trim().toLowerCase();
+
+                return (
+                  <button
+                    key={`${sizeItem.size}-${idx}`}
+                    type="button"
+                    disabled={isOut}
+                    onClick={() => setSelectedSizeVar && setSelectedSizeVar(sizeItem)}
+                    className={`min-w-[48px] h-10 px-3.5 text-sm font-semibold border rounded-md transition-all flex items-center justify-center ${
+                      isOut
+                        ? "bg-gray-50 text-gray-300 border-gray-200 line-through cursor-not-allowed"
+                        : isSelected
+                          ? "bg-[#111111] text-white border-[#111111] shadow-sm"
+                          : "bg-white text-gray-800 border-gray-300 hover:border-[#111111]"
+                    }`}
+                    title={isOut ? `${sizeItem.size} - Out of stock` : `Size ${sizeItem.size}`}
+                  >
+                    {sizeItem.size}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 

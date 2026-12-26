@@ -230,6 +230,10 @@ const useProductSubmit = (id) => {
   const [selectedPreviewVariants, setSelectedPreviewVariants] = useState([]);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [colorVariants, setColorVariants] = useState([]);
+  const [hasSizes, setHasSizes] = useState(false);
+  const [targetPosition, setTargetPosition] = useState("");
+  const [initialDisplayPosition, setInitialDisplayPosition] = useState(null);
+  const [totalCatalogCount, setTotalCatalogCount] = useState(0);
 
   // New Sections State
   const [productDescription, setProductDescription] = useState({ enabled: true, icon: "", title: "Product Description", description: "" });
@@ -425,7 +429,63 @@ const useProductSubmit = (id) => {
       }
 
       // Normalize colorVariants and ensure variant stocks are not left at 0 if user provided main stock
-      let normalizedColorVariants = persistentColorVariants.map((cv) => {
+      let normalizedColorVariants = persistentColorVariants.map((cv, idx) => {
+        const isDesign =
+          cv.variantType === "design" ||
+          cv.swatchType === "image" ||
+          Boolean(cv.designName);
+
+        const cleanedSizes =
+          hasSizes && Array.isArray(cv.sizes) && cv.sizes.length > 0
+            ? cv.sizes
+                .filter((s) => s && String(s.size || "").trim())
+                .map((s) => ({
+                  size: String(s.size).trim(),
+                  stock: Math.max(0, Number(s.stock || 0)),
+                  price:
+                    s.price !== "" && s.price != null && Number(s.price) > 0
+                      ? Number(s.price)
+                      : null,
+                  originalPrice:
+                    s.originalPrice !== "" &&
+                    s.originalPrice != null &&
+                    Number(s.originalPrice) > 0
+                      ? Number(s.originalPrice)
+                      : null,
+                  sku: s.sku ? String(s.sku).trim() : "",
+                }))
+            : [];
+
+        const resolvedStock =
+          cleanedSizes.length > 0
+            ? cleanedSizes.reduce((sum, s) => sum + s.stock, 0)
+            : Number(cv.stock || 0);
+
+        if (isDesign) {
+          const cleanDesignName = (
+            cv.designName ||
+            (cv.colorName && cv.colorName !== "Suit Color" ? cv.colorName : "") ||
+            `Design ${idx + 1}`
+          ).trim();
+          let baseHex = cv.baseColor ? (cv.colorCode || "") : "";
+          if (cv.baseColor && !/^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6})$/.test(baseHex)) {
+            const matched = FABRIC_COLORS.find(
+              (c) => c.name.toLowerCase() === cv.baseColor.trim().toLowerCase()
+            );
+            if (matched) baseHex = matched.hex;
+          }
+          return {
+            ...cv,
+            variantType: "design",
+            swatchType: "image",
+            designName: cleanDesignName,
+            colorName: cleanDesignName,
+            colorCode: baseHex,
+            sizes: cleanedSizes,
+            stock: resolvedStock,
+          };
+        }
+
         let code = cv.colorCode || "";
         if (!/^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6})$/.test(code)) {
           const matched = FABRIC_COLORS.find(
@@ -435,10 +495,20 @@ const useProductSubmit = (id) => {
         }
         return {
           ...cv,
-          stock: Number(cv.stock || 0),
+          variantType: "color",
+          swatchType: "color",
+          sizes: cleanedSizes,
+          stock: resolvedStock,
           colorCode: code || cv.colorCode || "",
         };
       });
+
+      if (normalizedColorVariants.length > 0) {
+        finalStock = normalizedColorVariants.reduce(
+          (sum, cv) => sum + Math.max(0, Number(cv.stock || 0)),
+          0
+        );
+      }
 
 
       const hasColorVariants = updatedVariants.length > 0;
@@ -596,8 +666,22 @@ const useProductSubmit = (id) => {
         thumbnail: thumbnailUrl || resolvedFeaturedImage || (normalizedColorVariants.find((cv) => cv.images?.length > 0)?.images?.[0]) || "",
         stock: finalStock,
         tag: sanitizeHomepagePlacementTags(tag),
+        hasSizes: Boolean(
+          hasSizes ||
+            normalizedColorVariants.some(
+              (cv) => Array.isArray(cv.sizes) && cv.sizes.length > 0
+            )
+        ),
         colorVariants: normalizedColorVariants,
         defaultColorName: (() => {
+          if (normalizedColorVariants.length > 0) {
+            const mainVar =
+              normalizedColorVariants.find((cv) => cv.images?.includes(resolvedFeaturedImage)) ||
+              normalizedColorVariants[0];
+            if (mainVar?.variantType === "design") {
+              return mainVar.designName || mainVar.colorName || "";
+            }
+          }
           if (data.defaultColorName && data.defaultColorName.trim()) return data.defaultColorName.trim();
           if (normalizedColorVariants.length > 0) {
             const mainVar =
@@ -608,18 +692,24 @@ const useProductSubmit = (id) => {
           return "";
         })(),
         defaultColorCode: (() => {
+          const mainVar =
+            normalizedColorVariants.find((cv) => cv.images?.includes(resolvedFeaturedImage)) ||
+            normalizedColorVariants[0];
+          if (mainVar?.variantType === "design") {
+            return mainVar.baseColor ? (mainVar.colorCode || "") : "";
+          }
           if (data.defaultColorCode && /^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6})$/.test(data.defaultColorCode.trim())) {
             return data.defaultColorCode.trim();
           }
           const chosenName =
             data.defaultColorName ||
-            (normalizedColorVariants.find((cv) => cv.images?.includes(resolvedFeaturedImage)) || normalizedColorVariants[0])?.colorName ||
+            mainVar?.colorName ||
             "";
           const matched = FABRIC_COLORS.find(
             (c) => c.name.toLowerCase() === chosenName.trim().toLowerCase()
           );
           if (matched) return matched.hex;
-          const fromVar = (normalizedColorVariants.find((cv) => cv.images?.includes(resolvedFeaturedImage)) || normalizedColorVariants[0])?.colorCode;
+          const fromVar = mainVar?.colorCode;
           if (fromVar && /^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6})$/.test(fromVar.trim())) return fromVar.trim();
           return data.defaultColorCode || (chosenName ? resolveHex("", chosenName) : "") || "";
         })(),
@@ -671,6 +761,11 @@ const useProductSubmit = (id) => {
         collectionName: data.collectionName || "",
         shippingCost: data.isShippingFree ? 0 : Math.max(0, Number(data.shippingCost || 0)),
         isShippingFree: Boolean(data.isShippingFree),
+        ...(String(targetPosition || "").trim() !== "" &&
+        Number.isFinite(Number(targetPosition)) &&
+        (!updatedId || Number(targetPosition) !== Number(initialDisplayPosition))
+          ? { targetPosition: Number(targetPosition) }
+          : {}),
       };
 
       // console.log("productData ===========>", productData, "data", data);
@@ -884,6 +979,11 @@ const useProductSubmit = (id) => {
       setVariant([]);
       setValues({});
       setTotalStock(0);
+      setColorVariants([]);
+      setHasSizes(false);
+      setTargetPosition("");
+      setInitialDisplayPosition(null);
+      setTotalCatalogCount(0);
       setSelectedCategory([]);
       setDefaultCategory([]);
       setFaqSection({ enabled: false, icon: "", title: "", items: [] });
@@ -987,6 +1087,22 @@ const useProductSubmit = (id) => {
             setValue("lowStockAlert", res.lowStockAlert || 5);
             let loadedColorVariants = res.colorVariants || [];
             setColorVariants(loadedColorVariants);
+            setHasSizes(
+              Boolean(
+                res.hasSizes ||
+                  (Array.isArray(loadedColorVariants) &&
+                    loadedColorVariants.some(
+                      (cv) => Array.isArray(cv?.sizes) && cv.sizes.length > 0
+                    ))
+              )
+            );
+            setInitialDisplayPosition(res.displayPosition || null);
+            setTargetPosition(
+              res.displayPosition !== undefined && res.displayPosition !== null
+                ? String(res.displayPosition)
+                : ""
+            );
+            setTotalCatalogCount(Number(res.totalCatalogCount || 0));
             setValue("defaultColorName", res.defaultColorName || "");
             setValue("defaultColorCode", res.defaultColorCode || "");
 
@@ -1085,6 +1201,10 @@ const useProductSubmit = (id) => {
   const watchDefaultColorName = watch("defaultColorName");
   const watchDefaultColorCode = watch("defaultColorCode");
   useEffect(() => {
+    const isDesignProduct = colorVariants?.some(
+      (cv) => cv?.variantType === "design" || cv?.swatchType === "image" || Boolean(cv?.designName)
+    );
+    if (isDesignProduct) return;
     // Only auto-fill defaultColorCode if not already set to a valid hex
     if (watchDefaultColorName && (!watchDefaultColorCode || !watchDefaultColorCode.startsWith("#"))) {
       const match = FABRIC_COLORS.find(
@@ -1094,7 +1214,7 @@ const useProductSubmit = (id) => {
         setValue("defaultColorCode", match.hex, { shouldValidate: true });
       }
     }
-  }, [watchDefaultColorName, watchDefaultColorCode, setValue]);
+  }, [watchDefaultColorName, watchDefaultColorCode, colorVariants, setValue]);
 
   //for filter related attribute and extras for every product which need to update
   useEffect(() => {
@@ -2009,6 +2129,10 @@ const useProductSubmit = (id) => {
     badge, setBadge,
     video, setVideo,
     colorVariants, setColorVariants,
+    hasSizes, setHasSizes,
+    targetPosition, setTargetPosition,
+    initialDisplayPosition,
+    totalCatalogCount,
   };
 };
 

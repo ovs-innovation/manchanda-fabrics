@@ -308,6 +308,10 @@ const productSchema = new mongoose.Schema(
         min: [0, "Discount cannot be negative"],
       },
     },
+    hasSizes: {
+      type: Boolean,
+      default: false,
+    },
     variants: [{}],
     colorVariants: [
       {
@@ -319,6 +323,15 @@ const productSchema = new mongoose.Schema(
         images: { type: [String], default: [] },
         stock: { type: Number, required: true, default: 0 },
         sku: { type: String, default: "" },
+        sizes: [
+          {
+            size: { type: String, required: true },
+            stock: { type: Number, default: 0 },
+            price: { type: Number, default: null },
+            originalPrice: { type: Number, default: null },
+            sku: { type: String, default: "" },
+          },
+        ],
       }
     ],
     variantFilters: {
@@ -338,6 +351,11 @@ const productSchema = new mongoose.Schema(
     isCombination: {
       type: Boolean,
       required: true,
+    },
+    sortOrder: {
+      type: Number,
+      default: () => Date.now(),
+      index: true,
     },
 
     status: {
@@ -388,6 +406,7 @@ productSchema.index({ status: 1, sales: -1 }); // Fast sorting by sales
 productSchema.index({ status: 1, category: 1 }); // Fast category lookups
 productSchema.index({ status: 1, brand: 1 }); // Fast brand lookups
 productSchema.index({ status: 1, createdAt: -1 }); // Newest-first storefront listings
+productSchema.index({ status: 1, sortOrder: -1, createdAt: -1 }); // Custom placement storefront listings
 productSchema.index({ slug: 1 }); // Product page lookups
 productSchema.index({ status: 1, tag: 1 }); // New-arrival / trending placements
 

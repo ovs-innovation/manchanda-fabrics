@@ -99,13 +99,24 @@ const CartItem = ({ item, currency: propCurrency }) => {
             {showingTranslateValue(item.title) || t(item.title)}
           </Link>
 
-          {/* Variant Info */}
-          {item.variant && (
-            <p className="text-[11px] text-neutral-400 mt-0.5 line-clamp-1">
-              {typeof item.variant === "object"
-                ? Object.values(item.variant).filter(Boolean).map(v => t(v)).join(", ")
-                : t(item.variant)}
+          {/* Size & Variant Info */}
+          {item.size && (
+            <p className="text-[11px] font-medium text-neutral-500 mt-0.5">
+              {t("Size")}: <span className="font-semibold text-neutral-800">{item.size}</span>
             </p>
+          )}
+          {item.variant && (
+            typeof item.variant === "object"
+              ? Object.values(item.variant).filter(Boolean).length > 0 && (
+                  <p className="text-[11px] text-neutral-400 mt-0.5 line-clamp-1">
+                    {Object.values(item.variant).filter(Boolean).map(v => t(v)).join(", ")}
+                  </p>
+                )
+              : (
+                  <p className="text-[11px] text-neutral-400 mt-0.5 line-clamp-1">
+                    {t(item.variant)}
+                  </p>
+                )
           )}
 
           {/* Price */}

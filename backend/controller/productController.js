@@ -20,6 +20,12 @@ const {
   snapshotMediaFromQuery,
   releaseMedia,
 } = require("../lib/media/cleanupService");
+const {
+  ORDER_STEP,
+  PRODUCT_DEFAULT_SORT,
+  computeReorderUpdates,
+  ensureProductSortOrders,
+} = require("../lib/productOrdering");
 
 const normalizeProductStatus = (status) => {
   const map = {
@@ -110,6 +116,38 @@ const flattenVariants = (variants) => {
     });
   });
   return flat;
+};
+
+const syncColorVariantSizeTotals = (colorVariants = []) => {
+  if (!Array.isArray(colorVariants)) return [];
+  return colorVariants.map((cv) => {
+    if (!cv || typeof cv !== "object") return cv;
+    if (Array.isArray(cv.sizes) && cv.sizes.length > 0) {
+      const cleanedSizes = cv.sizes
+        .filter((s) => s && String(s.size || "").trim())
+        .map((s) => ({
+          size: String(s.size).trim(),
+          stock: Math.max(0, Number(s.stock || 0)),
+          price: s.price !== "" && s.price != null && Number(s.price) > 0 ? Number(s.price) : null,
+          originalPrice:
+            s.originalPrice !== "" && s.originalPrice != null && Number(s.originalPrice) > 0
+              ? Number(s.originalPrice)
+              : null,
+          sku: s.sku ? String(s.sku).trim() : "",
+        }));
+      const totalCvStock = cleanedSizes.reduce((sum, s) => sum + s.stock, 0);
+      return {
+        ...cv,
+        sizes: cleanedSizes,
+        stock: cleanedSizes.length > 0 ? totalCvStock : Math.max(0, Number(cv.stock || 0)),
+      };
+    }
+    return {
+      ...cv,
+      sizes: [],
+      stock: Math.max(0, Number(cv.stock || 0)),
+    };
+  });
 };
 
 const flattenProductVariants = (product) => {
@@ -474,9 +512,27 @@ const addProduct = async (req, res) => {
         : mongoose.Types.ObjectId(),
     };
 
+    if (
+      req.body.sortOrder !== undefined &&
+      req.body.sortOrder !== "" &&
+      Number.isFinite(Number(req.body.sortOrder))
+    ) {
+      payload.sortOrder = Number(req.body.sortOrder);
+    } else {
+      const topDoc = await Product.findOne({})
+        .select("sortOrder")
+        .sort(PRODUCT_DEFAULT_SORT)
+        .lean();
+      const topOrder = Number(topDoc?.sortOrder || 0);
+      payload.sortOrder = Math.max(Date.now(), (Number.isFinite(topOrder) ? topOrder : 0) + ORDER_STEP);
+    }
+
     if (Array.isArray(payload.colorVariants) && payload.colorVariants.length > 0) {
+      payload.colorVariants = syncColorVariantSizeTotals(payload.colorVariants);
       const cvTotal = payload.colorVariants.reduce((sum, cv) => sum + Number(cv.stock || 0), 0);
-      if (cvTotal === 0 && stockVal > 0) {
+      const hasAnySizes = payload.colorVariants.some((cv) => Array.isArray(cv.sizes) && cv.sizes.length > 0);
+      payload.hasSizes = Boolean(req.body.hasSizes || hasAnySizes);
+      if (cvTotal === 0 && stockVal > 0 && !hasAnySizes) {
         if (payload.colorVariants.length === 1) {
           payload.colorVariants[0].stock = stockVal;
         } else {
@@ -486,12 +542,35 @@ const addProduct = async (req, res) => {
             cv.stock = perVar + (idx === 0 ? rem : 0);
           });
         }
+        payload.stock = stockVal;
+      } else {
+        payload.stock = cvTotal;
       }
     }
 
     const newProduct = new Product(payload);
 
     await newProduct.save();
+
+    if (
+      req.body.targetPosition !== undefined &&
+      req.body.targetPosition !== "" &&
+      Number.isFinite(Number(req.body.targetPosition))
+    ) {
+      await ensureProductSortOrders(Product, { forceCheck: true });
+      const orderedDocs = await Product.find({})
+        .select("_id sortOrder createdAt")
+        .sort(PRODUCT_DEFAULT_SORT)
+        .lean();
+      const reorderRes = computeReorderUpdates(orderedDocs, newProduct._id, {
+        action: "position",
+        targetPosition: req.body.targetPosition,
+      });
+      if (reorderRes.changed && reorderRes.ops.length > 0) {
+        await Product.bulkWrite(reorderRes.ops, { ordered: false });
+      }
+    }
+
     res.send(newProduct);
   } catch (err) {
     res.status(500).send({
@@ -503,8 +582,12 @@ const addProduct = async (req, res) => {
 const addAllProducts = async (req, res) => {
   try {
     // console.log('product data',req.body)
-    const sanitizedDocs = req.body.map((doc) => ({
+    const nowMs = Date.now();
+    const sanitizedDocs = req.body.map((doc, idx) => ({
       ...doc,
+      sortOrder: Number.isFinite(Number(doc.sortOrder))
+        ? Number(doc.sortOrder)
+        : nowMs - idx * ORDER_STEP,
       title: ensureHindiTitle(doc.title),
       description: ensureHindiDescription(doc.description),
       highlights: ensureHindiHighlights(doc.highlights),
@@ -534,7 +617,10 @@ const addAllProducts = async (req, res) => {
 
 const getShowingProducts = async (req, res) => {
   try {
-    const products = await Product.find({ status: "show" }).sort({ createdAt: -1 }).lean();
+    await ensureProductSortOrders(Product);
+    const products = await Product.find({ status: "show" })
+      .sort(PRODUCT_DEFAULT_SORT)
+      .lean();
     const flattened = products.map(p => flattenProductVariants(p));
     res.send(flattened);
   } catch (err) {
@@ -582,23 +668,27 @@ const getAllProducts = async (req, res) => {
   } else if (price === "date-updated-desc") {
     sortObject.updatedAt = -1;
   } else {
-    sortObject = { createdAt: -1 };
+    sortObject = { ...PRODUCT_DEFAULT_SORT };
   }
 
   if (status === "published") {
     queryObject.status = "show";
-  } else if (status === "unPublished" || status === "unpublished") {
-    queryObject.status = "hide";
-  } else if (status === "selling") {
+  } else if (status === "selling" || status === "live-in-stock") {
+    queryObject.status = "show";
     queryObject.stock = { $gt: 0 };
+  } else if (status === "unPublished" || status === "unpublished" || status === "hidden") {
+    queryObject.status = { $in: ["hide", "draft", "out-of-stock"] };
   } else if (status === "out-of-stock") {
     queryObject.stock = { $lt: 1 };
   }
 
   // console.log('sortObject', sortObject);
 
-  if (category) {
-    queryObject.categories = category;
+  if (category && category !== "All") {
+    queryObject.$and = queryObject.$and || [];
+    queryObject.$and.push({
+      $or: [{ category: category }, { categories: category }],
+    });
   }
 
   if (brand) {
@@ -610,7 +700,9 @@ const getAllProducts = async (req, res) => {
   const skip = (pages - 1) * limits;
 
   try {
-    const [totalDoc, products] = await Promise.all([
+    await ensureProductSortOrders(Product);
+
+    const [totalDoc, products, orderedIds] = await Promise.all([
       Product.countDocuments(queryObject),
       Product.find(queryObject)
         .populate({ path: "category", select: "_id name slug" })
@@ -620,11 +712,22 @@ const getAllProducts = async (req, res) => {
         .skip(skip)
         .limit(limits)
         .lean(),
+      Product.find({}).select("_id").sort(PRODUCT_DEFAULT_SORT).lean(),
     ]);
 
+    const positionMap = new Map(
+      orderedIds.map((doc, idx) => [String(doc._id), idx + 1])
+    );
+    const productsWithPosition = products.map((p) => ({
+      ...p,
+      displayPosition: positionMap.get(String(p._id)) || null,
+      totalCatalogCount: orderedIds.length,
+    }));
+
     res.send({
-      products,
+      products: productsWithPosition,
       totalDoc,
+      totalCatalogCount: orderedIds.length,
       limits,
       pages,
     });
@@ -665,12 +768,29 @@ const getProductBySlug = async (req, res) => {
 
 const getProductById = async (req, res) => {
   try {
+    await ensureProductSortOrders(Product);
     const product = await Product.findById(req.params.id)
       .populate({ path: "category", select: "_id name slug" })
       .populate({ path: "categories", select: "_id name slug" })
       .populate({ path: "brand", select: "_id name slug logo" });
 
-    res.send(product);
+    if (!product) {
+      return res.send(null);
+    }
+
+    const orderedIds = await Product.find({})
+      .select("_id")
+      .sort(PRODUCT_DEFAULT_SORT)
+      .lean();
+    const posIndex = orderedIds.findIndex(
+      (doc) => String(doc._id) === String(product._id)
+    );
+
+    const result = product.toObject ? product.toObject() : { ...product };
+    result.displayPosition = posIndex >= 0 ? posIndex + 1 : null;
+    result.totalCatalogCount = orderedIds.length;
+
+    res.send(result);
   } catch (err) {
     res.status(500).send({
       message: err.message,
@@ -741,7 +861,11 @@ const updateProduct = async (req, res) => {
       product.lowStockAlert = typeof req.body.lowStockAlert === "number" ? req.body.lowStockAlert : Number(req.body.lowStockAlert || 5);
       product.isCombination = req.body.isCombination;
       product.variants = req.body.variants;
-      product.colorVariants = req.body.colorVariants;
+      product.colorVariants = syncColorVariantSizeTotals(req.body.colorVariants);
+      const hasAnySizes =
+        Array.isArray(product.colorVariants) &&
+        product.colorVariants.some((cv) => Array.isArray(cv.sizes) && cv.sizes.length > 0);
+      product.hasSizes = Boolean(req.body.hasSizes || hasAnySizes);
       product.defaultColorName = req.body.defaultColorName;
       product.defaultColorCode = req.body.defaultColorCode;
       if (Array.isArray(product.colorVariants) && product.colorVariants.length > 0) {
@@ -807,6 +931,28 @@ const updateProduct = async (req, res) => {
       }
 
       await product.save();
+
+      if (
+        req.body.targetPosition !== undefined &&
+        req.body.targetPosition !== "" &&
+        Number.isFinite(Number(req.body.targetPosition))
+      ) {
+        await ensureProductSortOrders(Product, { forceCheck: true });
+        const orderedDocs = await Product.find({})
+          .select("_id sortOrder createdAt")
+          .sort(PRODUCT_DEFAULT_SORT)
+          .lean();
+        const reorderRes = computeReorderUpdates(orderedDocs, product._id, {
+          action: "position",
+          targetPosition: req.body.targetPosition,
+        });
+        if (reorderRes.changed && reorderRes.ops.length > 0) {
+          await Product.bulkWrite(reorderRes.ops, { ordered: false });
+          const refreshed = await Product.findById(product._id).select("sortOrder").lean();
+          if (refreshed) product.sortOrder = refreshed.sortOrder;
+        }
+      }
+
       releaseMedia(mediaBefore, product, "product.update");
       res.send({ data: product, message: "Product updated successfully!" });
     } else {
@@ -909,7 +1055,7 @@ const PRODUCT_POPULATE = [
 // Fields needed for collection/search/homepage product cards & filters.
 // Excludes large HTML descriptions, FAQs, manufacturer details, and custom sections on slim list queries.
 const CARD_LIST_SELECT =
-  "_id title slug prices image images featuredImage hoverImage category categorySlug categoryName categories brand stock isCombination variants colorVariants defaultColorName defaultColorCode averageRating totalRatings totalReviews tag badge badgeText createdAt sales shippingCost isShippingFree variantFilters";
+  "_id title slug prices image images featuredImage hoverImage category categorySlug categoryName categories brand stock isCombination hasSizes sortOrder variants colorVariants defaultColorName defaultColorCode averageRating totalRatings totalReviews tag badge badgeText createdAt sales shippingCost isShippingFree variantFilters";
 
 const fetchProductsByIds = async (ids = [], selectFields = null) => {
   if (!Array.isArray(ids) || ids.length === 0) return [];
@@ -1021,6 +1167,7 @@ const deriveHomepageSections = (catalogue, homepageSettings) => {
 const getShowingStoreProducts = async (req, res) => {
   // console.log("req.body", req);
   try {
+    await ensureProductSortOrders(Product);
     const queryObject = { status: "show" };
 
     // console.log("getShowingStoreProducts");
@@ -1198,7 +1345,7 @@ const getShowingStoreProducts = async (req, res) => {
         .populate({ path: "category", select: "name _id slug" })
         .populate({ path: "categories", select: "name _id slug" })
         .populate({ path: "brand", select: "_id name slug logo" })
-        .sort({ createdAt: -1 })
+        .sort(PRODUCT_DEFAULT_SORT)
         .limit(500)
         .lean();
       relatedProducts = await Product.find({
@@ -1219,7 +1366,7 @@ const getShowingStoreProducts = async (req, res) => {
         .populate({ path: "category", select: "name _id slug" })
         .populate({ path: "categories", select: "name _id slug" })
         .populate({ path: "brand", select: "_id name slug logo" })
-        .sort({ createdAt: -1 })
+        .sort(PRODUCT_DEFAULT_SORT)
         .limit(500)
         .lean();
       if (tag === "new-arrival") {
@@ -1234,7 +1381,7 @@ const getShowingStoreProducts = async (req, res) => {
       const [allShowing, settingDoc] = await Promise.all([
         allShowingQuery
           .populate(PRODUCT_POPULATE)
-          .sort({ createdAt: -1 })
+          .sort(PRODUCT_DEFAULT_SORT)
           .limit(DEFAULT_LIST_LIMIT)
           .lean(),
         Setting.findOne({ name: "storeCustomizationSetting" }).lean(),
@@ -1258,12 +1405,12 @@ const getShowingStoreProducts = async (req, res) => {
         return;
       }
 
-      // New Arrivals — admin picks → tag fallback → newest
+      // New Arrivals — admin picks → tag fallback → newest/placed
       popularProducts = await fetchProductsByIds(homepageSettings.newArrivalProductIds, listSelect);
       if (!popularProducts.length) {
         popularProducts = await fetchProductsByPlacementTag(
           "new-arrival",
-          { createdAt: -1 },
+          PRODUCT_DEFAULT_SORT,
           20,
           listSelect
         );
@@ -1273,7 +1420,7 @@ const getShowingStoreProducts = async (req, res) => {
         if (listSelect) fallbackPopQuery = fallbackPopQuery.select(listSelect);
         popularProducts = await fallbackPopQuery
           .populate(PRODUCT_POPULATE)
-          .sort({ createdAt: -1 })
+          .sort(PRODUCT_DEFAULT_SORT)
           .limit(20)
           .lean();
       }
@@ -1334,7 +1481,7 @@ const getShowingStoreProducts = async (req, res) => {
       discountedProducts = await discountedQuery
         .populate({ path: "category", select: "name _id" })
         .populate({ path: "brand", select: "_id name slug logo" })
-        .sort({ createdAt: -1 })
+        .sort(PRODUCT_DEFAULT_SORT)
         .limit(20)
         .lean();
     }
@@ -1627,11 +1774,15 @@ const importProductsCSV = async (req, res) => {
       }
     });
 
+    const nowMs = Date.now();
     // Sanitize and normalize payload with category/brand conversion
     const sanitizedDocs = await Promise.all(
-      productsData.map(async (doc) => {
+      productsData.map(async (doc, idx) => {
         const sanitized = {
           ...doc,
+          sortOrder: Number.isFinite(Number(doc.sortOrder))
+            ? Number(doc.sortOrder)
+            : nowMs - idx * ORDER_STEP,
           ...normalizeTaxPayload(doc),
         };
 
@@ -1743,6 +1894,53 @@ const importProductsCSV = async (req, res) => {
   }
 };
 
+const reorderProduct = async (req, res) => {
+  try {
+    const { id, action, targetPosition } = req.body || {};
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: "Valid product id is required.",
+      });
+    }
+
+    await ensureProductSortOrders(Product, { forceCheck: true });
+
+    const orderedDocs = await Product.find({})
+      .select("_id sortOrder createdAt")
+      .sort(PRODUCT_DEFAULT_SORT)
+      .lean();
+
+    const result = computeReorderUpdates(orderedDocs, id, {
+      action,
+      targetPosition,
+    });
+
+    if (result.notFound) {
+      return res.status(404).send({ message: "Product Not Found!" });
+    }
+    if (result.invalid) {
+      return res.status(400).send({
+        message: "Invalid reorder action or targetPosition.",
+      });
+    }
+
+    if (result.changed && result.ops.length > 0) {
+      await Product.bulkWrite(result.ops, { ordered: false });
+    }
+
+    res.send({
+      message: "Product placement updated!",
+      newPosition: result.newPosition,
+      totalCatalogCount: orderedDocs.length,
+      changed: result.changed,
+    });
+  } catch (err) {
+    res.status(500).send({
+      message: err.message || "Failed to reorder product",
+    });
+  }
+};
+
 module.exports = {
   addProductView,
   getRecommendations,
@@ -1753,6 +1951,7 @@ module.exports = {
   getProductById,
   getProductBySlug,
   updateProduct,
+  reorderProduct,
   updateManyProducts,
   updateStatus,
   deleteProduct,

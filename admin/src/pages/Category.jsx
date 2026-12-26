@@ -10,7 +10,7 @@ import {
   TableFooter,
   TableHeader,
 } from "@windmill/react-ui";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { FiEdit, FiGrid, FiPlus, FiTrash2, FiSearch, FiCheck } from "react-icons/fi";
@@ -53,6 +53,25 @@ const Category = () => {
     return categories;
   };
 
+  const [categoryStatusFilter, setCategoryStatusFilter] = useState("show");
+  const [categorySearch, setCategorySearch] = useState("");
+
+  const filteredCategories = useMemo(() => {
+    const base = getLevel1Categories(data);
+    return base.filter((cat) => {
+      if (categoryStatusFilter === "show" && cat?.status !== "show") return false;
+      if (categoryStatusFilter === "hide" && cat?.status === "show") return false;
+      if (categorySearch.trim()) {
+        const q = categorySearch.trim().toLowerCase();
+        const enName = String(cat?.name?.en || cat?.name?.default || "").toLowerCase();
+        const hiName = String(cat?.name?.hi || "").toLowerCase();
+        const slugStr = String(cat?.slug || "").toLowerCase();
+        if (!enName.includes(q) && !hiName.includes(q) && !slugStr.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [data, categoryStatusFilter, categorySearch]);
+
   const {
     handleSubmitCategory,
     categoryRef,
@@ -61,8 +80,7 @@ const Category = () => {
     dataTable,
     serviceData,
     handleChangePage,
-    setSearchCategory,
-  } = useFilter(getLevel1Categories(data));
+  } = useFilter(filteredCategories);
 
   // local state for form
   const [name, setName] = useState({ default: "", en: "", ar: "" });
@@ -262,10 +280,44 @@ const Category = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                <div className="flex items-center gap-1.5 bg-gray-100 dark:bg-gray-700/60 p-1 rounded-xl">
+                  {[
+                    { value: "show", label: "Published & Live" },
+                    { value: "hide", label: "Hidden" },
+                    { value: "", label: "All" },
+                  ].map((opt) => {
+                    const active = categoryStatusFilter === opt.value;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => {
+                          setCategoryStatusFilter(opt.value);
+                          handleChangePage(1);
+                        }}
+                        className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                          active
+                            ? opt.value === "hide"
+                              ? "bg-amber-600 text-white shadow-xs"
+                              : opt.value === "show"
+                                ? "bg-teal-700 text-white shadow-xs"
+                                : "bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900"
+                            : "text-gray-600 dark:text-gray-300 hover:text-gray-900"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="relative group w-full sm:w-64">
                   <Input
                     type="search"
-                    onChange={(e) => setSearchCategory(e.target.value)}
+                    value={categorySearch}
+                    onChange={(e) => {
+                      setCategorySearch(e.target.value);
+                      handleChangePage(1);
+                    }}
                     placeholder="Search categories"
                     className="pl-4 pr-12 border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800 rounded-xl text-sm h-11 focus:bg-white dark:focus:bg-gray-700 transition-all w-full dark:text-gray-200"
                   />
@@ -307,6 +359,7 @@ const Category = () => {
                     Total {totalResults} Categories
                   </span>
                   <Pagination
+                    key={`cat-pag-${categoryStatusFilter}-${categorySearch}`}
                     totalResults={totalResults}
                     resultsPerPage={resultsPerPage}
                     onChange={handleChangePage}

@@ -14,11 +14,31 @@ const useAddToCart = () => {
   // Helper: return available stock number
   const getAvailableStock = (product) => {
     if (!product) return Number.MAX_SAFE_INTEGER;
+    const sizeLabel =
+      product.size ||
+      (typeof product.variant === "object" ? product.variant?.size : undefined);
+
     if (product.color && Array.isArray(product.colorVariants) && product.colorVariants.length > 0) {
       const colorVar = product.colorVariants.find(
         (cv) => cv.colorName?.toLowerCase() === product.color.toLowerCase()
       );
-      if (colorVar) return Number(colorVar.stock ?? 0);
+      if (colorVar) {
+        if (sizeLabel && Array.isArray(colorVar.sizes) && colorVar.sizes.length > 0) {
+          const sizeVar = colorVar.sizes.find(
+            (s) => s.size?.trim().toLowerCase() === String(sizeLabel).trim().toLowerCase()
+          );
+          if (sizeVar) return Number(sizeVar.stock ?? 0);
+        }
+        return Number(colorVar.stock ?? 0);
+      }
+    }
+    if (sizeLabel && Array.isArray(product.colorVariants) && product.colorVariants.length > 0) {
+      for (const cv of product.colorVariants) {
+        const sizeVar = (cv.sizes || []).find(
+          (s) => s.size?.trim().toLowerCase() === String(sizeLabel).trim().toLowerCase()
+        );
+        if (sizeVar) return Number(sizeVar.stock ?? 0);
+      }
     }
     if (product?.variants?.length > 0) {
       if (
@@ -47,18 +67,21 @@ const useAddToCart = () => {
     const { variants, categories, description, ...updatedProduct } = product;
 
     const effectivePrice =
+      (Number(product.price) > 0 ? Number(product.price) : 0) ||
       product.prices?.price ||
       product.prices?.salePrice ||
-      product.price ||
       0;
     const originalPrice =
-      product.prices?.originalPrice || effectivePrice;
+      (Number(product.originalPrice) > 0 ? Number(product.originalPrice) : 0) ||
+      product.prices?.originalPrice ||
+      effectivePrice;
 
     updatedProduct.id = product.id || product._id;
     updatedProduct.slug = product.slug || updatedProduct.slug || "";
     updatedProduct.price = effectivePrice;
     updatedProduct.originalPrice = originalPrice;
     updatedProduct.mrp = originalPrice;
+    if (product.size) updatedProduct.size = product.size;
     updatedProduct.stock =
       product?.stock !== undefined
         ? product.stock

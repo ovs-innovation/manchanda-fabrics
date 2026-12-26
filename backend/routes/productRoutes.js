@@ -14,6 +14,7 @@ const {
   getProductById,
   getProductBySlug,
   updateProduct,
+  reorderProduct,
   updateManyProducts,
   updateStatus,
   deleteProduct,
@@ -75,6 +76,9 @@ router.get("/slug/:slug", getProductBySlug);
 
 //get a product by id (supports both GET and POST)
 router.get("/:id", getProductById);
+
+//reorder a product (move up, down, top, or to position)
+router.patch("/reorder", isAuth, isAdmin, reorderProduct);
 
 //update a product
 router.patch("/:id", isAuth, isAdmin, updateProduct);

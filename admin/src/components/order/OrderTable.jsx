@@ -448,6 +448,10 @@ const OrderTable = ({
                       item.variant?.color ||
                       item.variantTitle ||
                       item.defaultColorName;
+                    const itemSize =
+                      item.size ||
+                      item.variant?.size ||
+                      item.selectedSize;
 
                     return (
                       <div
@@ -509,6 +513,11 @@ const OrderTable = ({
                             {itemColor && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-200 dark:border-amber-800/40">
                                 {itemColor}
+                              </span>
+                            )}
+                            {itemSize && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-200 dark:border-indigo-800/40">
+                                Size: {itemSize}
                               </span>
                             )}
                             <span className="text-[11px] text-gray-500 dark:text-gray-400 font-medium">

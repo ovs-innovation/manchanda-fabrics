@@ -43,6 +43,12 @@ const AddProduct = () => {
     setValue,
     colorVariants,
     setColorVariants,
+    hasSizes,
+    setHasSizes,
+    targetPosition,
+    setTargetPosition,
+    initialDisplayPosition,
+    totalCatalogCount,
   } = useProductSubmit(id);
 
   useEffect(() => {
@@ -189,6 +195,10 @@ const AddProduct = () => {
                 <ColorVariantManager
                   colorVariants={colorVariants}
                   setColorVariants={setColorVariants}
+                  hasSizes={hasSizes}
+                  setHasSizes={setHasSizes}
+                  defaultPrice={watchPrice}
+                  defaultOriginalPrice={watchOriginalPrice}
                   featuredImage={featuredImage}
                   setFeaturedImage={setFeaturedImage}
                   defaultColorName={watch("defaultColorName")}
@@ -250,13 +260,18 @@ const AddProduct = () => {
                     <Error errorName={errors.stock} />
                     {colorVariants?.length > 0 && (
                       <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                        Total across {colorVariants.length} color{colorVariants.length > 1 ? "s" : ""}: {colorVariants.reduce((sum, cv) => sum + Number(cv.stock || 0), 0)} units
+                        Total across {colorVariants.length}{" "}
+                        {colorVariants.some((cv) => cv.variantType === "design" || cv.swatchType === "image" || Boolean(cv.designName))
+                          ? (colorVariants.length > 1 ? "designs" : "design")
+                          : (colorVariants.length > 1 ? "colors" : "color")}
+                        {hasSizes ? " (all sizes)" : ""}:{" "}
+                        {colorVariants.reduce((sum, cv) => sum + Number(cv.stock || 0), 0)} units
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-semibold uppercase text-gray-500 mb-2">
                       SKU
@@ -273,6 +288,35 @@ const AddProduct = () => {
                       <option value="Hidden">Hidden</option>
                       <option value="Out Of Stock">Out Of Stock</option>
                     </Select>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-xs font-semibold uppercase text-gray-500">
+                        Website Position (#)
+                      </label>
+                      {String(targetPosition) !== "1" && (
+                        <button
+                          type="button"
+                          onClick={() => setTargetPosition("1")}
+                          className="text-[11px] font-bold text-emerald-600 hover:text-emerald-700"
+                        >
+                          Bring to Top (#1)
+                        </button>
+                      )}
+                    </div>
+                    <Input
+                      type="number"
+                      min="1"
+                      max={totalCatalogCount || undefined}
+                      value={targetPosition}
+                      onChange={(e) => setTargetPosition(e.target.value)}
+                      placeholder="Auto (#1 Top)"
+                    />
+                    <p className="text-[11px] text-gray-400 mt-1">
+                      {isEdit && initialDisplayPosition
+                        ? `Current #${initialDisplayPosition}${totalCatalogCount ? ` of ${totalCatalogCount}` : ""} · 1 = very top`
+                        : "Leave blank for top (#1), or set position"}
+                    </p>
                   </div>
                 </div>
               </section>

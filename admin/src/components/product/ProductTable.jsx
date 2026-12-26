@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import {
   Avatar,
   Badge,
@@ -7,7 +7,7 @@ import {
   TableRow,
 } from "@windmill/react-ui";
 import { t } from "i18next";
-import { FiZoomIn, FiX } from "react-icons/fi";
+import { FiZoomIn, FiX, FiArrowUp, FiArrowDown, FiChevronsUp } from "react-icons/fi";
 import { Link } from "react-router-dom";
 
 //internal import
@@ -19,13 +19,54 @@ import Tooltip from "@/components/tooltip/Tooltip";
 import useToggleDrawer from "@/hooks/useToggleDrawer";
 import useUtilsFunction from "@/hooks/useUtilsFunction";
 import { getOptimizedThumbnailUrl } from "@/utils/cloudinaryUrl";
+import { SidebarContext } from "@/context/SidebarContext";
+import ProductServices from "@/services/ProductServices";
+import { notifyError, notifySuccess } from "@/utils/toast";
 
 //internal import
 
-const ProductTable = ({ products, isCheck, setIsCheck }) => {
+const ProductTable = ({ products, isCheck, setIsCheck, totalCatalogCount = 0 }) => {
   const [previewImage, setPreviewImage] = useState(null);
+  const [reorderingId, setReorderingId] = useState(null);
+  const [posInputs, setPosInputs] = useState({});
+  const { setIsUpdate } = useContext(SidebarContext);
   const { title, serviceId, handleModalOpen, handleUpdate } = useToggleDrawer();
   const { currency, showingTranslateValue, getNumberTwo } = useUtilsFunction();
+
+  const handleReorder = async (productId, action, targetPosition) => {
+    if (reorderingId) return;
+    setReorderingId(productId);
+    try {
+      const res = await ProductServices.reorderProduct({
+        id: productId,
+        action,
+        targetPosition,
+      });
+      setPosInputs((prev) => {
+        const next = { ...prev };
+        delete next[productId];
+        return next;
+      });
+      if (res?.changed === false) {
+        notifySuccess(
+          action === "top" || action === "up"
+            ? "Already at top position"
+            : "Already at target position"
+        );
+      } else {
+        notifySuccess(
+          res?.newPosition
+            ? `Moved to position #${res.newPosition}`
+            : "Product placement updated!"
+        );
+      }
+      setIsUpdate(true);
+    } catch (err) {
+      notifyError(err?.response?.data?.message || err?.message || "Failed to move product");
+    } finally {
+      setReorderingId(null);
+    }
+  };
 
   const handleClick = (e) => {
     const { id, checked } = e.target;
@@ -82,8 +123,14 @@ const ProductTable = ({ products, isCheck, setIsCheck }) => {
       )}
 
       <TableBody>
-        {products?.map((product, i) => (
-          <TableRow key={i + 1}>
+        {products?.map((product, i) => {
+          const currentPos = product?.displayPosition || i + 1;
+          const maxPos = Math.max(totalCatalogCount || 0, products?.length || 1, currentPos);
+          const isBusy = reorderingId === product._id;
+          const draftPos = posInputs[product._id] ?? String(currentPos);
+
+          return (
+          <TableRow key={product._id || i + 1}>
             <TableCell>
               <CheckBox
                 type="checkbox"
@@ -148,6 +195,78 @@ const ProductTable = ({ products, isCheck, setIsCheck }) => {
                     {showingTranslateValue(product?.title)?.substring(0, 28)}
                   </h2>
                 </div>
+              </div>
+            </TableCell>
+
+            <TableCell className="text-center whitespace-nowrap">
+              <div className="inline-flex items-center gap-1 bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 rounded-lg px-1.5 py-1">
+                <div className="flex items-center text-xs font-bold text-gray-500 dark:text-gray-400">
+                  <span className="mr-0.5">#</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max={maxPos}
+                    disabled={isBusy}
+                    value={draftPos}
+                    onChange={(e) =>
+                      setPosInputs((prev) => ({
+                        ...prev,
+                        [product._id]: e.target.value,
+                      }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        const val = Number(draftPos);
+                        if (Number.isFinite(val) && val !== currentPos) {
+                          handleReorder(product._id, "position", val);
+                        }
+                      }
+                    }}
+                    onBlur={() => {
+                      const trimmed = String(draftPos).trim();
+                      const val = Number(trimmed);
+                      if (trimmed && Number.isFinite(val) && val !== currentPos) {
+                        handleReorder(product._id, "position", val);
+                      } else {
+                        setPosInputs((prev) => {
+                          const next = { ...prev };
+                          delete next[product._id];
+                          return next;
+                        });
+                      }
+                    }}
+                    title="Type target position number & press Enter"
+                    className="w-11 text-center text-xs font-bold text-gray-800 dark:text-gray-100 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded px-1 py-0.5 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isBusy || currentPos <= 1}
+                  onClick={() => handleReorder(product._id, "up")}
+                  title="Move Up 1 spot"
+                  className="p-1 rounded hover:bg-emerald-50 dark:hover:bg-emerald-900/30 text-gray-600 dark:text-gray-300 hover:text-emerald-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >
+                  <FiArrowUp size={13} />
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || currentPos >= maxPos}
+                  onClick={() => handleReorder(product._id, "down")}
+                  title="Move Down 1 spot"
+                  className="p-1 rounded hover:bg-amber-50 dark:hover:bg-amber-900/30 text-gray-600 dark:text-gray-300 hover:text-amber-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >
+                  <FiArrowDown size={13} />
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || currentPos <= 1}
+                  onClick={() => handleReorder(product._id, "top")}
+                  title="Bring straight to Top (#1)"
+                  className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:bg-gray-200 disabled:text-gray-400 dark:disabled:bg-gray-700 dark:disabled:text-gray-500 disabled:cursor-not-allowed flex items-center gap-0.5 transition-colors"
+                >
+                  <FiChevronsUp size={11} /> Top
+                </button>
               </div>
             </TableCell>
 
@@ -237,7 +356,8 @@ const ProductTable = ({ products, isCheck, setIsCheck }) => {
               />
             </TableCell>
           </TableRow>
-        ))}
+          );
+        })}
       </TableBody>
     </>
   );

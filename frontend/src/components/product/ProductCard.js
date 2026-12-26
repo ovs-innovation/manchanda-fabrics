@@ -73,7 +73,11 @@ const ProductCard = ({
       att?.title?.en?.toLowerCase() === "size"
   );
   const sizeAttrId = sizeAttribute?._id;
-  const hasSizeVariants = product?.variants?.length > 0 && sizeAttrId;
+  const hasColorVariantSizes =
+    Boolean(product?.hasSizes) ||
+    (Array.isArray(product?.colorVariants) &&
+      product.colorVariants.some((cv) => Array.isArray(cv?.sizes) && cv.sizes.length > 0));
+  const hasSizeVariants = Boolean(product?.variants?.length > 0 && sizeAttrId) || hasColorVariantSizes;
 
   const activeItemId = product._id;
   const isItemInCart = inCart(activeItemId);
@@ -294,33 +298,41 @@ const ProductCard = ({
         {/* Details (Left aligned, title line-clamp, bold price + strikethrough like reference image 2) */}
         <div className="flex flex-1 flex-col items-start justify-between gap-1 px-3 py-3 text-left bg-white">
           {combinedColorVariants && combinedColorVariants.length > 1 && (
-            <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-              {combinedColorVariants.map((colorVar, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onMouseEnter={() => {
-                    if (colorVar.images && colorVar.images.length > 0) {
-                      setPreviewColorImg(colorVar.images[0]);
-                    }
-                  }}
-                  onMouseLeave={() => setPreviewColorImg(null)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (colorVar.images && colorVar.images.length > 0) {
-                      setPreviewColorImg(colorVar.images[0]);
-                    }
-                  }}
-                  className="w-3.5 h-3.5 rounded-full border border-neutral-300 flex items-center justify-center hover:border-[#111111] transition-all"
-                  title={colorVar.colorName}
-                >
-                  <span
-                    className="w-2 h-2 rounded-full block border border-neutral-200/50"
-                    style={{ backgroundColor: resolveColorHex(colorVar.colorCode, colorVar.colorName) }}
-                  />
-                </button>
-              ))}
-            </div>
+            combinedColorVariants.some(
+              (cv) => cv.variantType === "design" || cv.swatchType === "image" || Boolean(cv.designName)
+            ) ? (
+              <span className="inline-block text-[10px] font-medium text-[#9C6A5A] bg-[#FAF7F5] border border-[#E6D1CB]/70 rounded px-1.5 py-0.5 mb-0.5">
+                {combinedColorVariants.length} {t("Designs")}
+              </span>
+            ) : (
+              <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                {combinedColorVariants.map((colorVar, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onMouseEnter={() => {
+                      if (colorVar.images && colorVar.images.length > 0) {
+                        setPreviewColorImg(colorVar.images[0]);
+                      }
+                    }}
+                    onMouseLeave={() => setPreviewColorImg(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (colorVar.images && colorVar.images.length > 0) {
+                        setPreviewColorImg(colorVar.images[0]);
+                      }
+                    }}
+                    className="w-3.5 h-3.5 rounded-full border border-neutral-300 flex items-center justify-center hover:border-[#111111] transition-all"
+                    title={colorVar.colorName}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full block border border-neutral-200/50"
+                      style={{ backgroundColor: resolveColorHex(colorVar.colorCode, colorVar.colorName) }}
+                    />
+                  </button>
+                ))}
+              </div>
+            )
           )}
 
           <h3
