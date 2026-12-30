@@ -1,5 +1,6 @@
 import React, { useContext, useState, useEffect } from "react";
-import { Input, Select, Pagination } from "@windmill/react-ui";
+import { Input, Select } from "@windmill/react-ui";
+import Pagination from "@/components/common/Pagination";
 import { FiSearch, FiGrid, FiList, FiEye, FiStar, FiPackage, FiFilter, FiImage, FiEdit, FiTrash2 } from "react-icons/fi";
 import { useHistory } from "react-router-dom";
 
@@ -368,6 +369,7 @@ const ProductGallery = () => {
           {totalDoc > RESULTS_PER_PAGE && (
             <div className="mt-6 flex justify-center">
               <Pagination
+                currentPage={currentPage}
                 totalResults={totalDoc}
                 resultsPerPage={RESULTS_PER_PAGE}
                 onChange={(p) => setCurrentPage(p)}

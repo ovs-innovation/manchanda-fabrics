@@ -10,8 +10,8 @@ import {
   Button,
   Card,
   CardBody,
-  Pagination,
 } from "@windmill/react-ui";
+import Pagination from "@/components/common/Pagination";
 import { useTranslation } from "react-i18next";
 import { FiPlus } from "react-icons/fi";
 import { FiEdit, FiTrash2 } from "react-icons/fi";
@@ -376,12 +376,16 @@ const Products = () => {
         </Card>
       </AnimatedContent>
 
-      {loading ? (
+      {loading && (!data?.products || data.products.length === 0) ? (
         <TableLoading row={12} col={7} width={160} height={20} />
       ) : error ? (
         <span className="text-center mx-auto text-red-500">{error}</span>
-      ) : serviceData?.length !== 0 ? (
-        <TableContainer className="mb-8 rounded-b-lg overflow-x-scroll w-full custom-scrollbar">
+      ) : serviceData?.length > 0 ? (
+        <TableContainer
+          className={`mb-8 rounded-b-lg overflow-x-scroll w-full custom-scrollbar transition-opacity ${
+            loading ? "opacity-60 pointer-events-none" : ""
+          }`}
+        >
           <Table className="w-full">
             <TableHeader>
               <tr>
@@ -419,7 +423,7 @@ const Products = () => {
           </Table>
           <TableFooter>
             <Pagination
-              key={`prod-pag-${productStatus}-${selectedCategory}-${productBrand}-${sortedField}-${searchQuery}`}
+              currentPage={currentPage}
               totalResults={data?.totalDoc}
               resultsPerPage={limitData}
               onChange={(p) => setCurrentPage(p)}

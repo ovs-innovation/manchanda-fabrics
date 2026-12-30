@@ -1,13 +1,13 @@
 import React, { useContext, useState, useEffect, useMemo } from "react";
 import {
   Button,
-  Pagination,
   Table,
   TableCell,
   TableContainer,
   TableFooter,
   TableHeader,
 } from "@windmill/react-ui";
+import Pagination from "@/components/common/Pagination";
 import { FiPlus, FiSearch, FiUsers, FiRefreshCcw, FiUserPlus, FiChevronDown } from "react-icons/fi";
 import { useTranslation } from "react-i18next";
 
@@ -217,6 +217,7 @@ const Staff = () => {
               
               <div className="px-6 py-5 border-t border-gray-100 dark:border-gray-700">
                 <Pagination
+                  currentPage={currentPage}
                   totalResults={totalResults}
                   resultsPerPage={RESULTS_PER_PAGE}
                   onChange={(p) => setCurrentPage(p)}

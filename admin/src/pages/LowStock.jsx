@@ -1,5 +1,4 @@
 import {
-  Pagination,
   Table,
   TableCell,
   TableContainer,
@@ -8,6 +7,7 @@ import {
   TableBody,
   TableRow,
 } from "@windmill/react-ui";
+import Pagination from "@/components/common/Pagination";
 import { useContext, useState, useRef, useEffect } from "react";
 import { useHistory } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -317,6 +317,7 @@ const LowStock = () => {
             <TableFooter className="bg-white dark:bg-gray-800 border-t border-gray-100 dark:border-gray-700 px-6 py-4">
               {totalDoc > RESULTS_PER_PAGE && (
                 <Pagination
+                  currentPage={currentPage}
                   totalResults={totalDoc}
                   resultsPerPage={RESULTS_PER_PAGE}
                   onChange={(p) => setCurrentPage(p)}

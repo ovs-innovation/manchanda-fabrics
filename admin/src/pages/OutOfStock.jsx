@@ -1,5 +1,4 @@
 import {
-  Pagination,
   Table,
   TableCell,
   TableContainer,
@@ -8,6 +7,7 @@ import {
   TableBody,
   TableRow,
 } from "@windmill/react-ui";
+import Pagination from "@/components/common/Pagination";
 import { useContext, useEffect, useState } from "react";
 import { useHistory } from "react-router-dom";
 import { FiEdit, FiSearch, FiPackage, FiX, FiXCircle } from "react-icons/fi";
@@ -191,6 +191,7 @@ const OutOfStock = () => {
               <TableFooter className="px-6 py-4">
                 {(data?.totalDoc || 0) > RESULTS_PER_PAGE && (
                   <Pagination
+                    currentPage={currentPage}
                     totalResults={data.totalDoc}
                     resultsPerPage={RESULTS_PER_PAGE}
                     onChange={setCurrentPage}

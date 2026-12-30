@@ -6,8 +6,8 @@ import {
   TableCell,
   TableFooter,
   TableContainer,
-  Pagination,
 } from "@windmill/react-ui";
+import Pagination from "@/components/common/Pagination";
 import { useTranslation } from "react-i18next";
 import { IoBagHandle } from "react-icons/io5";
 import { FiArrowLeft } from "react-icons/fi";
@@ -128,6 +128,7 @@ const CustomerOrder = () => {
           </Table>
           <TableFooter>
             <Pagination
+              currentPage={currentPage}
               totalResults={orders.length}
               resultsPerPage={RESULTS_PER_PAGE}
               onChange={setCurrentPage}
